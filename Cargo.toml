@@ -1,0 +1,14 @@
+[package]
+name = "breadbox"
+version = "0.1.0"
+edition = "2024"
+description = "Vendored Rust build system for desktop applications"
+license = "MIT"
+
+[[bin]]
+name = "breadbox"
+path = "src/main.rs"
+
+[lib]
+name = "breadbox"
+path = "src/lib.rs"
