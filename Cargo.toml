@@ -2,13 +2,31 @@
 name = "breadbox"
 version = "0.1.0"
 edition = "2024"
+authors = ["Devstand"]
 description = "Vendored Rust build system for desktop applications"
 license = "MIT"
 
 [[bin]]
-name = "breadbox"
-path = "src/main.rs"
+name = "breadbox-bin"
+path = "binstub/main.rs"
 
 [lib]
 name = "breadbox"
 path = "src/lib.rs"
+
+[features]
+default = [
+  "raw",
+]
+raw = []
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", default-features = false, features = [
+  "std",
+  "derive",
+  "help",
+  "usage",
+  "error-context",
+] }
+toml = { version = "0.8", default-features = false, features = ["parse"] }
