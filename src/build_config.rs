@@ -32,6 +32,75 @@ impl BuildConfig {
         locked: bool,
         keep_temp: bool,
     ) -> Result<Self> {
+        let resolved = ResolvedPaths::resolve(paths)?;
+        let out_dir = resolve_out_dir(&resolved.project_root, out_dir);
+
+        let formats = if formats.is_empty() {
+            crate::formats::enabled_formats()
+        } else {
+            deduplicate(formats)
+        };
+        if formats.is_empty() {
+            bail!("this breadbox binary was compiled without formats");
+        }
+
+        let manifest = CargoManifest::load(&resolved.manifest_path)?;
+        let breadbox = BreadboxConfig::load(resolved.config_path.as_deref())?;
+
+        Ok(Self {
+            project_root: resolved.project_root,
+            manifest_path: resolved.manifest_path,
+            out_dir,
+            manifest,
+            breadbox,
+            formats,
+            arch: Arch::detect()?,
+            profile,
+            locked,
+            keep_temp,
+        })
+    }
+
+    pub fn app_name(&self) -> &str {
+        self.breadbox.app_name(&self.manifest.package_name)
+    }
+
+    pub fn target_dir(&self) -> PathBuf {
+        resolve_target_dir(&self.project_root)
+    }
+
+    pub fn binary_path(&self) -> PathBuf {
+        resolve_binary_path(
+            &self.target_dir(),
+            &self.profile,
+            &self.manifest.binary_name,
+        )
+    }
+
+    pub fn print_summary(&self) {
+        output::config_summary(
+            self.app_name(),
+            &self
+                .formats
+                .iter()
+                .map(|format| format.name())
+                .collect::<Vec<_>>()
+                .join(" "),
+            &self.project_root,
+            &self.manifest.version,
+        );
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedPaths {
+    pub(crate) project_root: PathBuf,
+    pub(crate) manifest_path: PathBuf,
+    pub(crate) config_path: Option<PathBuf>,
+}
+
+impl ResolvedPaths {
+    pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
         let project_root = paths
             .project_root
             .clone()
@@ -74,83 +143,48 @@ impl BuildConfig {
             }
         };
 
-        let out_dir = match out_dir {
-            Some(path) if path.is_absolute() => path.to_path_buf(),
-            Some(path) => project_root.join(path),
-            None => project_root.join("dist"),
-        };
-
-        let formats = if formats.is_empty() {
-            crate::formats::enabled_formats()
-        } else {
-            deduplicate(formats)
-        };
-        if formats.is_empty() {
-            bail!("this breadbox binary was compiled without formats");
-        }
-
-        let manifest = CargoManifest::load(&manifest_path)?;
-        let breadbox = BreadboxConfig::load(config_path.as_deref())?;
-
         Ok(Self {
             project_root,
             manifest_path,
-            out_dir,
-            manifest,
-            breadbox,
-            formats,
-            arch: Arch::detect()?,
-            profile,
-            locked,
-            keep_temp,
+            config_path,
         })
     }
+}
 
-    pub fn app_name(&self) -> &str {
-        self.breadbox.app_name(&self.manifest.package_name)
+pub(crate) fn resolve_out_dir(project_root: &Path, out_dir: Option<&Path>) -> PathBuf {
+    match out_dir {
+        Some(path) if path.is_absolute() => path.to_path_buf(),
+        Some(path) => project_root.join(path),
+        None => project_root.join("dist"),
     }
+}
 
-    pub fn target_dir(&self) -> PathBuf {
-        match std::env::var_os("CARGO_TARGET_DIR") {
-            Some(value) => {
-                let path = PathBuf::from(value);
-                if path.is_absolute() {
-                    path
-                } else {
-                    self.project_root.join(path)
-                }
+pub(crate) fn resolve_target_dir(project_root: &Path) -> PathBuf {
+    match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(value) => {
+            let path = PathBuf::from(value);
+            if path.is_absolute() {
+                path
+            } else {
+                project_root.join(path)
             }
-            None => self.project_root.join("target"),
         }
+        None => project_root.join("target"),
     }
+}
 
-    pub fn binary_path(&self) -> PathBuf {
-        let name = if cfg!(windows) {
-            format!("{}.exe", self.manifest.binary_name)
-        } else {
-            self.manifest.binary_name.clone()
-        };
-        let profile = match self.profile.as_str() {
-            "dev" | "test" | "debug" => "debug",
-            "release" | "bench" => "release",
-            other => other,
-        };
-        self.target_dir().join(profile).join(name)
-    }
-
-    pub fn print_summary(&self) {
-        output::config_summary(
-            self.app_name(),
-            &self
-                .formats
-                .iter()
-                .map(|format| format.name())
-                .collect::<Vec<_>>()
-                .join(" "),
-            &self.project_root,
-            &self.manifest.version,
-        );
-    }
+pub(crate) fn resolve_binary_path(target_dir: &Path, profile: &str, binary_name: &str) -> PathBuf {
+    let name = if cfg!(windows) {
+        format!("{binary_name}.exe")
+    } else {
+        binary_name.to_string()
+    };
+    let profile = match profile {
+        "dev" | "test" | "debug" => "debug",
+        "release" | "bench" => "release",
+        other => other,
+    };
+    target_dir.join(profile).join(name)
 }
 
 fn deduplicate(formats: &[Format]) -> Vec<Format> {

@@ -44,6 +44,10 @@ pub fn config_summary(app_name: &str, formats: &str, root: &Path, version: &str)
     field("version", version);
 }
 
+pub fn info_header() {
+    anstream::println!("\n{HEADER}breadbox project info{HEADER:#}");
+}
+
 pub fn field(label: &str, value: impl Display) {
     anstream::println!("  {MUTED}{label:<7}{MUTED:#}  {value}");
 }

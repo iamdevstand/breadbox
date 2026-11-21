@@ -77,10 +77,23 @@ impl BuildArgs {
     }
 }
 
+#[derive(ClapArgs, Debug)]
+pub struct InfoArgs {
+    #[arg(
+        long = "profile",
+        value_name = "NAME",
+        default_value = "release",
+        help = "Cargo profile used for the binary path"
+    )]
+    pub profile: String,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Build a consumer project")]
     Build(BuildArgs),
+    #[command(about = "Print resolved project metadata and paths")]
+    Info(InfoArgs),
 }
 
 #[derive(Parser, Debug)]
@@ -101,6 +114,7 @@ pub fn run() -> Result<()> {
     let args = Args::parse();
     match &args.command {
         Command::Build(build) => run_build(&args.paths, build),
+        Command::Info(info) => crate::info::run(&args.paths, &info.profile),
     }
 }
 

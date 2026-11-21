@@ -4,6 +4,7 @@ mod cargo_manifest;
 mod cli;
 mod config;
 mod formats;
+mod info;
 mod output;
 mod pipeline;
 

@@ -10,11 +10,19 @@ pub struct CargoManifest {
     pub package_name: String,
     pub version: String,
     pub binary_name: String,
+    pub binary_source: PathBuf,
+    pub binary_required_features: Vec<String>,
+    pub default_run: Option<String>,
+    pub default_features: Vec<String>,
+    pub workspace_root: PathBuf,
+    pub cargo_target_directory: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
 struct CargoMetadata {
     packages: Vec<Package>,
+    workspace_root: PathBuf,
+    target_directory: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,6 +42,7 @@ struct Target {
     kind: Vec<String>,
     #[serde(rename = "required-features", default)]
     required_features: Vec<String>,
+    src_path: PathBuf,
 }
 
 impl CargoManifest {
@@ -77,35 +86,49 @@ impl CargoManifest {
                 )
             })?;
 
-        let binary_name = select_binary_name(&package)?;
+        let enabled_features = default_enabled_features(&package.features);
+        let binary = select_binary(&package, &enabled_features)?;
+        let binary_name = binary.name.clone();
+        let binary_source = binary.src_path.clone();
+        let mut binary_required_features = binary.required_features.clone();
+        binary_required_features.sort_unstable();
+        let mut default_features = enabled_features.into_iter().collect::<Vec<_>>();
+        default_features.sort_unstable();
 
         Ok(Self {
             package_name: package.name,
             version: package.version,
             binary_name,
+            binary_source,
+            binary_required_features,
+            default_run: package.default_run,
+            default_features,
+            workspace_root: metadata.workspace_root,
+            cargo_target_directory: metadata.target_directory,
         })
     }
 }
 
-fn select_binary_name(package: &Package) -> Result<String> {
-    let enabled_features = default_enabled_features(&package.features);
+fn select_binary<'a>(
+    package: &'a Package,
+    enabled_features: &HashSet<String>,
+) -> Result<&'a Target> {
     let binaries: Vec<&Target> = package
         .targets
         .iter()
-        .filter(|target| is_bin(target) && is_buildable(target, &enabled_features))
+        .filter(|target| is_bin(target) && is_buildable(target, enabled_features))
         .collect();
 
     if let Some(default) = package.default_run.as_deref() {
         return binaries
-            .iter()
+            .into_iter()
             .find(|target| target.name == default)
-            .map(|target| target.name.clone())
             .with_context(|| format!("package.default-run names unavailable binary '{default}'"));
     }
 
     match binaries.as_slice() {
         [] => bail!("no buildable binary target found in consumer manifest"),
-        [target] => Ok(target.name.clone()),
+        [target] => Ok(*target),
         targets => {
             let mut names = targets
                 .iter()
@@ -134,7 +157,12 @@ fn default_enabled_features(features: &HashMap<String, Vec<String>>) -> HashSet<
         }
 
         if let Some(requirements) = features.get(&feature) {
-            pending.extend(requirements.iter().cloned());
+            pending.extend(
+                requirements
+                    .iter()
+                    .filter(|requirement| !requirement.contains(':') && !requirement.contains('/'))
+                    .cloned(),
+            );
         }
     }
 
