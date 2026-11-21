@@ -111,7 +111,7 @@ pub fn run(config: &BuildConfig) -> Result<()> {
 
 fn check_dependencies(config: &BuildConfig) -> Result<()> {
     let dependencies = required_dependencies(&config.formats);
-    dependencies::require(&config.project_root, &dependencies)
+    dependencies::require(&config.project_root, &dependencies, &config.invocation)
 }
 
 fn cargo_build(config: &BuildConfig) -> Result<()> {

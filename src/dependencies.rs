@@ -170,27 +170,16 @@ fn format_missing(missing: &[MissingDependency]) -> String {
         .join("\n")
 }
 
-pub fn require(root: &Path, dependencies: &[Dependency]) -> Result<()> {
+pub fn require(root: &Path, dependencies: &[Dependency], invocation: &str) -> Result<()> {
     let missing = missing(root, dependencies);
     if missing.is_empty() {
         return Ok(());
     }
 
     bail!(
-        "missing host dependencies:\n{}\n{}",
-        format_missing(&missing),
-        doctor_hint()
+        "missing host dependencies:\n{}\nrun `{invocation} doctor` to check host dependencies",
+        format_missing(&missing)
     )
-}
-
-fn doctor_hint() -> String {
-    let invocation = std::env::args_os()
-        .next()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .filter(|arg| !arg.is_empty())
-        .unwrap_or_else(|| "breadbox".to_string());
-
-    format!("run `{invocation} doctor` to check host dependencies")
 }
 
 fn tool_available(root: &Path, name: &str) -> bool {

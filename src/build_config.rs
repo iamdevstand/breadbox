@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 
 use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
-use crate::cli::PathArgs;
+use crate::cli::{PathArgs, invocation};
 use crate::config::BreadboxConfig;
 use crate::dependencies;
 use crate::formats::Format;
@@ -13,6 +13,7 @@ use crate::output;
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
     pub project_root: PathBuf,
+    pub invocation: String,
     pub manifest_path: PathBuf,
     pub out_dir: PathBuf,
     pub target_dir: PathBuf,
@@ -34,17 +35,19 @@ impl BuildConfig {
         locked: bool,
         keep_temp: bool,
     ) -> Result<Self> {
+        let invocation = invocation();
         let resolved = ResolvedPaths::resolve(paths)?;
         let out_dir = resolve_out_dir(&resolved.project_root, out_dir);
 
         let formats = crate::formats::resolve_selected(formats)?;
 
-        dependencies::require(&resolved.project_root, &[dependencies::CARGO])?;
+        dependencies::require(&resolved.project_root, &[dependencies::CARGO], &invocation)?;
         let manifest = CargoManifest::load(&resolved.manifest_path)?;
         let breadbox = BreadboxConfig::load(resolved.config_path.as_deref())?;
 
         Ok(Self {
             project_root: resolved.project_root,
+            invocation,
             manifest_path: resolved.manifest_path,
             out_dir,
             target_dir: manifest.target_directory.clone(),
