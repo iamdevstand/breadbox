@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::build_config::BuildConfig;
-use crate::formats::Format;
+use crate::dependencies;
+use crate::formats::{Format, required_dependencies};
 use crate::output;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -60,6 +61,7 @@ impl Drop for TempDir {
 
 pub fn run(config: &BuildConfig) -> Result<()> {
     output::banner();
+    check_dependencies(config)?;
     step("Building binary", || cargo_build(config))?;
 
     fs::create_dir_all(&config.out_dir).with_context(|| {
@@ -105,6 +107,11 @@ pub fn run(config: &BuildConfig) -> Result<()> {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+fn check_dependencies(config: &BuildConfig) -> Result<()> {
+    let dependencies = required_dependencies(&config.formats);
+    dependencies::require(&config.project_root, &dependencies)
 }
 
 fn cargo_build(config: &BuildConfig) -> Result<()> {

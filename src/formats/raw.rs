@@ -4,7 +4,11 @@ use crate::formats::Format;
 use crate::output;
 use crate::pipeline::BuildContext;
 
-pub(super) static FORMAT: Format = Format { name: "raw", build };
+pub(super) static FORMAT: Format = Format {
+    name: "raw",
+    build,
+    dependencies: &[],
+};
 
 pub(super) fn build(context: &BuildContext) -> Result<()> {
     let config = context.config;

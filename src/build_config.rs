@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
 use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
 use crate::cli::PathArgs;
 use crate::config::BreadboxConfig;
+use crate::dependencies;
 use crate::formats::Format;
 use crate::output;
 
@@ -36,15 +37,9 @@ impl BuildConfig {
         let resolved = ResolvedPaths::resolve(paths)?;
         let out_dir = resolve_out_dir(&resolved.project_root, out_dir);
 
-        let formats = if formats.is_empty() {
-            crate::formats::enabled_formats()
-        } else {
-            deduplicate(formats)
-        };
-        if formats.is_empty() {
-            bail!("this breadbox binary was compiled without formats");
-        }
+        let formats = crate::formats::resolve_selected(formats)?;
 
+        dependencies::require(&resolved.project_root, &[dependencies::CARGO])?;
         let manifest = CargoManifest::load(&resolved.manifest_path)?;
         let breadbox = BreadboxConfig::load(resolved.config_path.as_deref())?;
 
@@ -97,14 +92,18 @@ pub(crate) struct ResolvedPaths {
     pub(crate) config_path: Option<PathBuf>,
 }
 
+pub(crate) fn resolve_project_root(paths: &PathArgs) -> Result<PathBuf> {
+    paths
+        .project_root
+        .clone()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()))
+        .canonicalize()
+        .with_context(|| "cannot resolve project root")
+}
+
 impl ResolvedPaths {
     pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
-        let project_root = paths
-            .project_root
-            .clone()
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()))
-            .canonicalize()
-            .with_context(|| "cannot resolve project root")?;
+        let project_root = resolve_project_root(paths)?;
 
         let manifest_path = match paths.manifest_path.clone() {
             Some(path) if path.is_absolute() => path,
@@ -169,14 +168,4 @@ pub(crate) fn resolve_binary_path(target_dir: &Path, profile: &str, binary_name:
         other => other,
     };
     target_dir.join(profile).join(name)
-}
-
-fn deduplicate(formats: &[Format]) -> Vec<Format> {
-    let mut unique = Vec::new();
-    for format in formats {
-        if !unique.contains(format) {
-            unique.push(*format);
-        }
-    }
-    unique
 }

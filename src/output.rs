@@ -1,7 +1,10 @@
-use anstyle::{AnsiColor, Color, Style};
 use std::fmt::Display;
 use std::path::Path;
 use std::time::Duration;
+
+use anstyle::{AnsiColor, Color, Style};
+
+use crate::dependencies::MissingDependency;
 
 const HEADER: Style = Style::new()
     .bold()
@@ -54,6 +57,18 @@ pub fn field(label: &str, value: impl Display) {
 
 pub fn error_field(label: &str, value: impl Display) {
     anstream::eprintln!("  {MUTED}{label:<7}{MUTED:#}  {value}");
+}
+
+pub fn dependency_header() {
+    anstream::println!("\n{HEADER}breadbox dependency check{HEADER:#}");
+}
+
+pub fn dependency_ok(label: &str) {
+    field("ok", label);
+}
+
+pub fn dependency_missing(dependency: &MissingDependency) {
+    error_field("missing", dependency);
 }
 
 pub fn section(label: &str) {

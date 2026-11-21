@@ -3,20 +3,13 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Args as ClapArgs;
 
-use crate::{build_config::BuildConfig, cli::PathArgs, formats::Format, pipeline};
+use super::{FormatArgs, PathArgs};
+use crate::{build_config::BuildConfig, pipeline};
 
 #[derive(ClapArgs, Debug, Clone)]
 pub struct BuildArgs {
-    #[arg(
-        short = 'f',
-        long = "format",
-        value_delimiter = ',',
-        num_args = 1..,
-        value_name = "FORMAT",
-        value_enum,
-        help = "Format to build"
-    )]
-    pub formats: Vec<Format>,
+    #[command(flatten)]
+    pub selection: FormatArgs,
 
     #[arg(long = "out-dir", value_name = "PATH", help = "Output directory")]
     pub out_dir: Option<PathBuf>,
@@ -50,7 +43,7 @@ impl BuildArgs {
     pub(super) fn run(&self, paths: &PathArgs) -> Result<()> {
         let config = BuildConfig::resolve(
             paths,
-            &self.formats,
+            &self.selection.formats,
             self.out_dir.as_deref(),
             self.profile.clone(),
             self.locked(),

@@ -1,4 +1,5 @@
 mod build;
+mod doctor;
 mod info;
 
 use std::path::PathBuf;
@@ -6,7 +7,9 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Args as ClapArgs, Parser, Subcommand};
 
-use self::{build::BuildArgs, info::InfoArgs};
+use crate::formats::Format;
+
+use self::{build::BuildArgs, doctor::DoctorArgs, info::InfoArgs};
 
 #[derive(ClapArgs, Debug, Clone, Default)]
 pub struct PathArgs {
@@ -36,10 +39,26 @@ pub struct PathArgs {
     pub config_path: Option<PathBuf>,
 }
 
+#[derive(ClapArgs, Debug, Clone)]
+pub(crate) struct FormatArgs {
+    #[arg(
+        short = 'f',
+        long = "format",
+        value_delimiter = ',',
+        num_args = 1..,
+        value_name = "FORMAT",
+        value_enum,
+        help = "Format to build or check"
+    )]
+    pub(crate) formats: Vec<Format>,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Build a consumer project")]
     Build(BuildArgs),
+    #[command(about = "Check host dependencies for selected formats")]
+    Doctor(DoctorArgs),
     #[command(about = "Print resolved project metadata and paths")]
     Info(InfoArgs),
 }
@@ -62,6 +81,7 @@ pub fn run() -> Result<()> {
     let args = Args::parse();
     match &args.command {
         Command::Build(build) => build.run(&args.paths),
+        Command::Doctor(doctor) => doctor.run(&args.paths),
         Command::Info(info) => info.run(&args.paths),
     }
 }

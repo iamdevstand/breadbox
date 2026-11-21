@@ -3,6 +3,7 @@ mod build_config;
 mod cargo_manifest;
 mod cli;
 mod config;
+mod dependencies;
 mod formats;
 mod output;
 mod pipeline;

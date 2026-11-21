@@ -1,8 +1,10 @@
-use anyhow::Result;
-use clap::ValueEnum;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 
+use anyhow::{Result, bail};
+use clap::ValueEnum;
+
+use crate::dependencies::{CARGO, Dependency};
 use crate::pipeline::BuildContext;
 
 #[cfg(feature = "raw")]
@@ -17,11 +19,16 @@ static FORMATS: &[Format] = &[
 pub struct Format {
     name: &'static str,
     build: fn(&BuildContext) -> Result<()>,
+    dependencies: &'static [Dependency],
 }
 
 impl Format {
     pub fn name(self) -> &'static str {
         self.name
+    }
+
+    pub(crate) fn dependencies(self) -> &'static [Dependency] {
+        self.dependencies
     }
 
     pub(crate) fn build(self, context: &BuildContext) -> Result<()> {
@@ -92,4 +99,34 @@ impl ValueEnum for Format {
 
 pub(crate) fn enabled_formats() -> Vec<Format> {
     FORMATS.to_vec()
+}
+
+pub(crate) fn required_dependencies(formats: &[Format]) -> Vec<Dependency> {
+    let mut dependencies = vec![CARGO];
+    for format in formats {
+        dependencies.extend_from_slice(format.dependencies());
+    }
+    dependencies
+}
+
+pub(crate) fn resolve_selected(formats: &[Format]) -> Result<Vec<Format>> {
+    let formats = if formats.is_empty() {
+        enabled_formats()
+    } else {
+        deduplicate(formats)
+    };
+    if formats.is_empty() {
+        bail!("this breadbox binary was compiled without formats");
+    }
+    Ok(formats)
+}
+
+fn deduplicate(formats: &[Format]) -> Vec<Format> {
+    let mut unique = Vec::new();
+    for format in formats {
+        if !unique.contains(format) {
+            unique.push(*format);
+        }
+    }
+    unique
 }
