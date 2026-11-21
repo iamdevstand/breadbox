@@ -63,6 +63,10 @@ pub fn dependency_header() {
     anstream::println!("\n{HEADER}breadbox dependency check{HEADER:#}");
 }
 
+pub fn init_header() {
+    anstream::println!("\n{HEADER}breadbox init{HEADER:#}");
+}
+
 pub fn dependency_ok(label: &str) {
     field("ok", label);
 }

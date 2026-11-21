@@ -1,6 +1,7 @@
 mod build;
 mod doctor;
 mod info;
+mod init;
 
 use std::path::PathBuf;
 
@@ -9,7 +10,7 @@ use clap::{Args as ClapArgs, CommandFactory, FromArgMatches, Parser, Subcommand}
 
 use crate::formats::Format;
 
-use self::{build::BuildArgs, doctor::DoctorArgs, info::InfoArgs};
+use self::{build::BuildArgs, doctor::DoctorArgs, info::InfoArgs, init::InitArgs};
 
 #[derive(ClapArgs, Debug, Clone, Default)]
 pub struct PathArgs {
@@ -61,6 +62,8 @@ pub enum Command {
     Doctor(DoctorArgs),
     #[command(about = "Print resolved project metadata and paths")]
     Info(InfoArgs),
+    #[command(about = "Create breadbox config and wrapper shims")]
+    Init(InitArgs),
 }
 
 #[derive(Parser, Debug)]
@@ -103,5 +106,6 @@ pub fn run() -> Result<()> {
         Command::Build(build) => build.run(&args.paths),
         Command::Doctor(doctor) => doctor.run(&args.paths),
         Command::Info(info) => info.run(&args.paths),
+        Command::Init(init) => init.run(&args.paths),
     }
 }

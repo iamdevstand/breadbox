@@ -104,31 +104,34 @@ pub(crate) fn resolve_project_root(paths: &PathArgs) -> Result<PathBuf> {
         .with_context(|| "cannot resolve project root")
 }
 
+pub(crate) fn resolve_path(root: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    }
+}
+
 impl ResolvedPaths {
     pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
         let project_root = resolve_project_root(paths)?;
 
-        let manifest_path = match paths.manifest_path.clone() {
-            Some(path) if path.is_absolute() => path,
-            Some(path) => project_root.join(path),
-            None => project_root.join("Cargo.toml"),
-        }
+        let manifest_path = resolve_path(
+            &project_root,
+            paths
+                .manifest_path
+                .as_deref()
+                .unwrap_or(Path::new("Cargo.toml")),
+        )
         .canonicalize()
         .with_context(|| "cannot resolve consumer manifest")?;
 
-        let config_path = match paths.config_path.clone() {
-            Some(path) => {
-                let resolved = if path.is_absolute() {
-                    path
-                } else {
-                    project_root.join(path)
-                };
-                Some(
-                    resolved
-                        .canonicalize()
-                        .with_context(|| "cannot resolve breadbox config")?,
-                )
-            }
+        let config_path = match paths.config_path.as_deref() {
+            Some(path) => Some(
+                resolve_path(&project_root, path)
+                    .canonicalize()
+                    .with_context(|| "cannot resolve breadbox config")?,
+            ),
             None => {
                 let default = project_root.join("breadbox.toml");
                 if default.is_file() {
@@ -152,11 +155,7 @@ impl ResolvedPaths {
 }
 
 pub(crate) fn resolve_out_dir(project_root: &Path, out_dir: Option<&Path>) -> PathBuf {
-    match out_dir {
-        Some(path) if path.is_absolute() => path.to_path_buf(),
-        Some(path) => project_root.join(path),
-        None => project_root.join("dist"),
-    }
+    resolve_path(project_root, out_dir.unwrap_or(Path::new("dist")))
 }
 
 pub(crate) fn resolve_binary_path(target_dir: &Path, profile: &str, binary_name: &str) -> PathBuf {
