@@ -23,6 +23,18 @@ pub struct InitArgs {
 
     #[arg(
         long,
+        value_name = "NAME",
+        default_value = "release",
+        help = "Cargo profile used by generated shims to run breadbox",
+        long_help = "Cargo profile used by generated shims to run breadbox. \
+release takes longer to compile once but produces a smaller, faster CLI and is the default \
+for normal use. dev compiles faster with debug info and is best when changing breadbox itself. \
+This does not change the app profile used by breadbox build/info."
+    )]
+    pub shim_profile: String,
+
+    #[arg(
+        long,
         value_name = "FEATURES",
         value_delimiter = ',',
         num_args = 1..,
@@ -51,6 +63,7 @@ pub(crate) struct InitContext {
     pub(crate) project_root: PathBuf,
     pub(crate) config_path: PathBuf,
     pub(crate) breadbox_manifest: String,
+    pub(crate) shim_profile: String,
     pub(crate) features: Vec<String>,
     pub(crate) generate_sh: bool,
     pub(crate) generate_bat: bool,
@@ -129,6 +142,7 @@ impl InitArgs {
             project_root,
             config_path,
             breadbox_manifest,
+            shim_profile: self.shim_profile.clone(),
             features,
             generate_sh: !self.no_sh,
             generate_bat: !self.no_bat,

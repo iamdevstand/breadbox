@@ -19,6 +19,8 @@ struct CargoInfo {
 
 pub(crate) fn render_shims(context: &InitContext, files: &mut GeneratedFiles) -> Result<()> {
     let feature_list = context.features.join(",");
+    let sh_profile = sh_quote(&context.shim_profile);
+    let bat_profile = bat_quote(&context.shim_profile);
     let sh_feature_flags = if feature_list.is_empty() {
         String::new()
     } else {
@@ -50,9 +52,10 @@ set -eu
 export BREADBOX_INVOCATION="$0"
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$script_dir"
-{no_args}exec cargo run --manifest-path {manifest}{feature_flags} -- "$@"
+{no_args}exec cargo run --profile {profile} --manifest-path {manifest}{feature_flags} -- "$@"
 "#,
             no_args = no_args,
+            profile = sh_profile,
             manifest = sh_quote(&context.breadbox_manifest),
             feature_flags = sh_feature_flags,
         );
@@ -67,22 +70,24 @@ cd "$script_dir"
         let invocation = if context.default_build {
             format!(
                 r#"if "%~1"=="" goto no_args
-cargo run --manifest-path {manifest}{feature_flags} -- %*
+cargo run --profile {profile} --manifest-path {manifest}{feature_flags} -- %*
 set "exit_code=%ERRORLEVEL%"
 goto done
 
 :no_args
-cargo run --manifest-path {manifest}{feature_flags} -- build
+cargo run --profile {profile} --manifest-path {manifest}{feature_flags} -- build
 set "exit_code=%ERRORLEVEL%"
 "#,
+                profile = bat_profile,
                 manifest = bat_quote(&context.breadbox_manifest),
                 feature_flags = bat_feature_flags,
             )
         } else {
             format!(
-                r#"cargo run --manifest-path {manifest}{feature_flags} -- %*
+                r#"cargo run --profile {profile} --manifest-path {manifest}{feature_flags} -- %*
 set "exit_code=%ERRORLEVEL%"
 "#,
+                profile = bat_profile,
                 manifest = bat_quote(&context.breadbox_manifest),
                 feature_flags = bat_feature_flags,
             )
