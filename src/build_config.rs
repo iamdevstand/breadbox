@@ -14,6 +14,7 @@ pub struct BuildConfig {
     pub project_root: PathBuf,
     pub manifest_path: PathBuf,
     pub out_dir: PathBuf,
+    pub target_dir: PathBuf,
     pub manifest: CargoManifest,
     pub breadbox: BreadboxConfig,
     pub formats: Vec<Format>,
@@ -51,6 +52,7 @@ impl BuildConfig {
             project_root: resolved.project_root,
             manifest_path: resolved.manifest_path,
             out_dir,
+            target_dir: manifest.target_directory.clone(),
             manifest,
             breadbox,
             formats,
@@ -65,16 +67,12 @@ impl BuildConfig {
         self.breadbox.app_name(&self.manifest.package_name)
     }
 
-    pub fn target_dir(&self) -> PathBuf {
-        resolve_target_dir(&self.project_root)
+    pub fn target_dir(&self) -> &Path {
+        &self.target_dir
     }
 
     pub fn binary_path(&self) -> PathBuf {
-        resolve_binary_path(
-            &self.target_dir(),
-            &self.profile,
-            &self.manifest.binary_name,
-        )
+        resolve_binary_path(&self.target_dir, &self.profile, &self.manifest.binary_name)
     }
 
     pub fn print_summary(&self) {
@@ -156,20 +154,6 @@ pub(crate) fn resolve_out_dir(project_root: &Path, out_dir: Option<&Path>) -> Pa
         Some(path) if path.is_absolute() => path.to_path_buf(),
         Some(path) => project_root.join(path),
         None => project_root.join("dist"),
-    }
-}
-
-pub(crate) fn resolve_target_dir(project_root: &Path) -> PathBuf {
-    match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(value) => {
-            let path = PathBuf::from(value);
-            if path.is_absolute() {
-                path
-            } else {
-                project_root.join(path)
-            }
-        }
-        None => project_root.join("target"),
     }
 }
 

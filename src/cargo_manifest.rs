@@ -15,7 +15,7 @@ pub struct CargoManifest {
     pub default_run: Option<String>,
     pub default_features: Vec<String>,
     pub workspace_root: PathBuf,
-    pub cargo_target_directory: PathBuf,
+    pub target_directory: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -104,7 +104,7 @@ impl CargoManifest {
             default_run: package.default_run,
             default_features,
             workspace_root: metadata.workspace_root,
-            cargo_target_directory: metadata.target_directory,
+            target_directory: metadata.target_directory,
         })
     }
 }

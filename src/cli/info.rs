@@ -5,7 +5,7 @@ use clap::Args as ClapArgs;
 
 use crate::{
     arch::Arch,
-    build_config::{ResolvedPaths, resolve_binary_path, resolve_out_dir, resolve_target_dir},
+    build_config::{ResolvedPaths, resolve_binary_path, resolve_out_dir},
     cargo_manifest::CargoManifest,
     cli::PathArgs,
     config::BreadboxConfig,
@@ -36,8 +36,8 @@ fn run(paths: &PathArgs, profile: &str) -> Result<()> {
     let arch = Arch::detect()?;
 
     let out_dir = resolve_out_dir(&paths.project_root, None);
-    let target_dir = resolve_target_dir(&paths.project_root);
-    let binary_path = resolve_binary_path(&target_dir, profile, &manifest.binary_name);
+    let binary_path =
+        resolve_binary_path(&manifest.target_directory, profile, &manifest.binary_name);
 
     output::info_header();
     output::field("app", config.app_name(&manifest.package_name));
@@ -56,8 +56,7 @@ fn run(paths: &PathArgs, profile: &str) -> Result<()> {
     output::field("config", display_path(paths.config_path.as_deref()));
     output::field("workspace", manifest.workspace_root.display());
     output::field("out", out_dir.display());
-    output::field("target", target_dir.display());
-    output::field("ctarget", manifest.cargo_target_directory.display());
+    output::field("target", manifest.target_directory.display());
     output::field("exe", binary_path.display());
 
     Ok(())
