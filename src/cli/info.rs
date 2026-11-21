@@ -1,17 +1,35 @@
 use std::path::Path;
 
 use anyhow::Result;
+use clap::Args as ClapArgs;
 
-use crate::arch::Arch;
-use crate::build_config::{
-    ResolvedPaths, resolve_binary_path, resolve_out_dir, resolve_target_dir,
+use crate::{
+    arch::Arch,
+    build_config::{ResolvedPaths, resolve_binary_path, resolve_out_dir, resolve_target_dir},
+    cargo_manifest::CargoManifest,
+    cli::PathArgs,
+    config::BreadboxConfig,
+    output,
 };
-use crate::cargo_manifest::CargoManifest;
-use crate::cli::PathArgs;
-use crate::config::BreadboxConfig;
-use crate::output;
 
-pub fn run(paths: &PathArgs, profile: &str) -> Result<()> {
+#[derive(ClapArgs, Debug)]
+pub struct InfoArgs {
+    #[arg(
+        long = "profile",
+        value_name = "NAME",
+        default_value = "release",
+        help = "Cargo profile used for the binary path"
+    )]
+    pub profile: String,
+}
+
+impl InfoArgs {
+    pub(super) fn run(&self, paths: &PathArgs) -> Result<()> {
+        run(paths, &self.profile)
+    }
+}
+
+fn run(paths: &PathArgs, profile: &str) -> Result<()> {
     let paths = ResolvedPaths::resolve(paths)?;
     let manifest = CargoManifest::load(&paths.manifest_path)?;
     let config = BreadboxConfig::load(paths.config_path.as_deref())?;

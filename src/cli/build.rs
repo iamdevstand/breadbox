@@ -1,0 +1,65 @@
+use std::path::PathBuf;
+
+use anyhow::Result;
+use clap::Args as ClapArgs;
+
+use crate::{build_config::BuildConfig, cli::PathArgs, formats::Format, pipeline};
+
+#[derive(ClapArgs, Debug, Clone)]
+pub struct BuildArgs {
+    #[arg(
+        short = 'f',
+        long = "format",
+        value_delimiter = ',',
+        num_args = 1..,
+        value_name = "FORMAT",
+        value_enum,
+        help = "Format to build"
+    )]
+    pub formats: Vec<Format>,
+
+    #[arg(long = "out-dir", value_name = "PATH", help = "Output directory")]
+    pub out_dir: Option<PathBuf>,
+
+    #[arg(
+        long = "profile",
+        value_name = "NAME",
+        default_value = "release",
+        help = "Cargo profile used for the application binary"
+    )]
+    pub profile: String,
+
+    #[arg(long = "no-locked", help = "Build without --locked")]
+    pub no_locked: bool,
+
+    #[arg(long = "keep-temp", help = "Keep the temporary build directory")]
+    pub keep_temp: bool,
+
+    #[arg(
+        long = "dry-run",
+        help = "Print resolved configuration without building"
+    )]
+    pub dry_run: bool,
+}
+
+impl BuildArgs {
+    pub fn locked(&self) -> bool {
+        !self.no_locked
+    }
+
+    pub(super) fn run(&self, paths: &PathArgs) -> Result<()> {
+        let config = BuildConfig::resolve(
+            paths,
+            &self.formats,
+            self.out_dir.as_deref(),
+            self.profile.clone(),
+            self.locked(),
+            self.keep_temp,
+        )?;
+        config.print_summary();
+        if self.dry_run {
+            return Ok(());
+        }
+        pipeline::run(&config)
+    }
+}
