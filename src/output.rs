@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::time::Duration;
 
@@ -111,6 +112,13 @@ pub fn fail(label: &str, elapsed: Duration) {
 
 pub fn error(error: &anyhow::Error) {
     anstream::eprintln!("{ERROR}error:{ERROR:#} {error:#}");
+}
+
+pub fn interrupted() {
+    if io::stderr().is_terminal() {
+        anstream::eprint!("\r\x1b[2K");
+    }
+    anstream::eprintln!("{WARN}interrupted:{WARN:#} stopped");
 }
 
 pub fn format_failures(failures: &[(String, anyhow::Error)]) {

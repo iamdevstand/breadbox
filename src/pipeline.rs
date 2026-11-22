@@ -3,9 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::build_config::BuildConfig;
+use crate::cancel;
 use crate::dependencies;
 use crate::formats::{Format, required_dependencies};
 use crate::output;
@@ -61,6 +63,7 @@ impl Drop for TempDir {
 
 pub fn run(config: &BuildConfig) -> Result<()> {
     output::banner();
+    cancel::abort_if_requested()?;
     check_dependencies(config)?;
     step("Building binary", || cargo_build(config))?;
 
@@ -77,6 +80,10 @@ pub fn run(config: &BuildConfig) -> Result<()> {
 
     let mut failed = Vec::new();
     for format in &config.formats {
+        if cancel::requested() {
+            preserve_temp(temp, config.keep_temp);
+            return Err(cancel::interrupted());
+        }
         let context = BuildContext {
             config,
             temp: &temp_path,
@@ -84,15 +91,21 @@ pub fn run(config: &BuildConfig) -> Result<()> {
         };
         let label = format!("Building {}", format.name().to_uppercase());
         if let Err(error) = step(&label, || format.build(&context)) {
+            if cancel::requested() {
+                preserve_temp(temp, config.keep_temp);
+                return Err(error);
+            }
             failed.push((format.name().to_string(), error));
         }
     }
 
+    if cancel::requested() {
+        preserve_temp(temp, config.keep_temp);
+        return Err(cancel::interrupted());
+    }
+
     if failed.is_empty() {
-        if config.keep_temp {
-            let kept = temp.keep();
-            output::temp_kept(&kept);
-        }
+        preserve_temp(temp, config.keep_temp);
         return Ok(());
     }
 
@@ -107,6 +120,13 @@ pub fn run(config: &BuildConfig) -> Result<()> {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+fn preserve_temp(temp: TempDir, keep: bool) {
+    if keep {
+        let kept = temp.keep();
+        output::temp_kept(&kept);
+    }
 }
 
 fn check_dependencies(config: &BuildConfig) -> Result<()> {
@@ -134,15 +154,31 @@ fn cargo_build(config: &BuildConfig) -> Result<()> {
     execute(&mut command)
 }
 
-fn execute(command: &mut Command) -> Result<()> {
+pub(crate) fn execute(command: &mut Command) -> Result<()> {
     let description = describe(command);
-    let status = command
-        .status()
+    let mut child = command
+        .spawn()
         .with_context(|| format!("failed to run {description}"))?;
-    if !status.success() {
-        bail!("command failed (exit {status}): {description}");
+    loop {
+        if cancel::requested() {
+            let _ = child.kill();
+            let _ = child.wait();
+            thread::sleep(Duration::from_millis(50));
+            return Err(cancel::interrupted());
+        }
+
+        if let Some(status) = child
+            .try_wait()
+            .with_context(|| format!("cannot check {description}"))?
+        {
+            if !status.success() {
+                bail!("command failed (exit {status}): {description}");
+            }
+            return Ok(());
+        }
+
+        thread::sleep(Duration::from_millis(50));
     }
-    Ok(())
 }
 
 fn describe(command: &Command) -> String {
@@ -159,16 +195,21 @@ fn step<F>(label: &str, action: F) -> Result<()>
 where
     F: FnOnce() -> Result<()>,
 {
+    cancel::abort_if_requested()?;
     output::section(label);
     let started = Instant::now();
     let result = action();
     let elapsed = started.elapsed();
+    cancel::abort_if_requested()?;
     match result {
         Ok(()) => {
             output::success(label, elapsed);
             Ok(())
         }
         Err(error) => {
+            if cancel::requested() {
+                return Err(error);
+            }
             output::fail(label, elapsed);
             Err(error)
         }

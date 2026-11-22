@@ -1,5 +1,6 @@
 mod arch;
 mod build_config;
+mod cancel;
 mod cargo_manifest;
 mod cli;
 mod config;

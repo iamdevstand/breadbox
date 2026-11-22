@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Args as ClapArgs;
 
 use super::{FormatArgs, PathArgs};
-use crate::{build_config::BuildConfig, pipeline};
+use crate::{build_config::BuildConfig, cancel, output, pipeline};
 
 #[derive(ClapArgs, Debug, Clone)]
 pub struct BuildArgs {
@@ -53,6 +53,13 @@ impl BuildArgs {
         if self.dry_run {
             return Ok(());
         }
-        pipeline::run(&config)
+
+        cancel::install()?;
+        let result = pipeline::run(&config);
+        if cancel::requested() {
+            output::interrupted();
+            std::process::exit(130);
+        }
+        result
     }
 }
