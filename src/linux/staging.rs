@@ -1,12 +1,17 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
 use crate::build_config::BuildConfig;
 use crate::install;
 
-pub fn stage(root: &Path, config: &BuildConfig, desktop_contents: &str) -> Result<()> {
+pub struct StagedPaths {
+    pub binary: PathBuf,
+    pub desktop: PathBuf,
+}
+
+pub fn stage(root: &Path, config: &BuildConfig, desktop_contents: &str) -> Result<StagedPaths> {
     let identifier = config.breadbox.identifier()?;
     let bin_dir = root.join("usr/bin");
     let applications = root.join("usr/share/applications");
@@ -43,7 +48,7 @@ pub fn stage(root: &Path, config: &BuildConfig, desktop_contents: &str) -> Resul
         install::copy_install_file(&destination, file)?;
     }
 
-    Ok(())
+    Ok(StagedPaths { binary, desktop })
 }
 
 #[cfg(unix)]

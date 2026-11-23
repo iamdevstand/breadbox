@@ -11,6 +11,8 @@ use crate::dependencies::{CARGO, Dependency};
 use crate::install::InstallTarget;
 use crate::pipeline::BuildContext;
 
+#[cfg(feature = "appimage")]
+mod appimage;
 pub mod config;
 #[cfg(feature = "raw")]
 mod raw;
@@ -18,6 +20,8 @@ mod raw;
 pub(crate) mod rpm;
 
 static FORMATS: &[Format] = &[
+    #[cfg(feature = "appimage")]
+    appimage::FORMAT,
     #[cfg(feature = "raw")]
     raw::FORMAT,
     #[cfg(feature = "rpm")]

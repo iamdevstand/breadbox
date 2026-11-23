@@ -18,10 +18,12 @@ path = "src/lib.rs"
 default = [
   "raw",
   "rpm",
+  "appimage",
   "component-browser-registration",
 ]
 raw = []
 rpm = []
+appimage = []
 component-browser-registration = []
 
 [dependencies]

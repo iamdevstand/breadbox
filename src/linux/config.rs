@@ -63,6 +63,17 @@ impl LinuxConfig {
         Ok(icons)
     }
 
+    pub fn preferred_icon(icons: &[ResolvedIcon]) -> Option<&ResolvedIcon> {
+        if let Some(icon) = icons.iter().find(|icon| icon.size == "scalable") {
+            return Some(icon);
+        }
+        icons
+            .iter()
+            .filter_map(|icon| icon_area(&icon.size).map(|area| (area, icon)))
+            .max_by_key(|(area, _)| *area)
+            .map(|(_, icon)| icon)
+    }
+
     pub fn desktop_template_path(&self, root: &Path) -> Option<PathBuf> {
         let template = self.desktop.template.as_deref()?.trim();
         if template.is_empty() {
@@ -95,6 +106,13 @@ fn validate_icon_size(size: &str, value: &str) -> Result<&'static str> {
         "xpm" => Ok("xpm"),
         _ => bail!("linux.icons.{size} must be a .png or .xpm file"),
     }
+}
+
+fn icon_area(size: &str) -> Option<u64> {
+    let (w, h) = size.split_once('x')?;
+    let w: u32 = w.parse().ok()?;
+    let h: u32 = h.parse().ok()?;
+    Some(u64::from(w) * u64::from(h))
 }
 
 fn resolve_path(root: &Path, value: &str) -> PathBuf {
