@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anstyle::{AnsiColor, Color, Style};
 
+use crate::build_config::BuildConfig;
 use crate::dependencies::MissingDependency;
 
 const HEADER: Style = Style::new()
@@ -41,11 +42,18 @@ pub fn banner() {
     anstream::eprintln!("{HEADER}{}{HEADER:#}", BANNER.trim_matches('\n'));
 }
 
-pub fn config_summary(app_name: &str, formats: &str, root: &Path, version: &str) {
+pub fn config_summary(config: &BuildConfig) {
+    let app_name = config.app_name();
+    let formats = config
+        .formats
+        .iter()
+        .map(|format| format.name())
+        .collect::<Vec<_>>()
+        .join(" ");
     anstream::println!("\n{HEADER}{app_name} bundle build config{HEADER:#}");
     field("formats", formats);
-    field("root", root.display());
-    field("version", version);
+    field("root", config.project_root.display());
+    field("version", &config.manifest.version);
 }
 
 pub fn info_header() {

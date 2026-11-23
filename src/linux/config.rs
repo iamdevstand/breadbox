@@ -1,0 +1,107 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Result, bail};
+use serde::Deserialize;
+
+use crate::config::BreadboxConfig;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LinuxConfig {
+    #[serde(default)]
+    pub icons: BTreeMap<String, String>,
+    #[serde(default)]
+    pub desktop: DesktopConfig,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DesktopConfig {
+    pub template: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedIcon {
+    pub size: String,
+    pub source: PathBuf,
+    pub extension: &'static str,
+}
+
+pub fn validate(config: &BreadboxConfig, root: &Path) -> Result<()> {
+    if let Some(template) = config.linux.desktop_template_path(root)
+        && !template.is_file()
+    {
+        bail!(
+            "linux.desktop.template does not exist: {}",
+            template.display()
+        );
+    }
+    config.identifier()?;
+    config.categories()?;
+    config.description_long()?;
+    config.linux.resolved_icons(root)?;
+    Ok(())
+}
+
+impl LinuxConfig {
+    pub fn resolved_icons(&self, root: &Path) -> Result<Vec<ResolvedIcon>> {
+        let mut icons = Vec::new();
+        for (size, value) in &self.icons {
+            let extension = validate_icon_size(size, value)?;
+            let source = resolve_path(root, value);
+            if !source.is_file() {
+                bail!("linux.icons.{size} does not exist: {}", source.display());
+            }
+            icons.push(ResolvedIcon {
+                size: size.clone(),
+                source,
+                extension,
+            });
+        }
+        Ok(icons)
+    }
+
+    pub fn desktop_template_path(&self, root: &Path) -> Option<PathBuf> {
+        let template = self.desktop.template.as_deref()?.trim();
+        if template.is_empty() {
+            return None;
+        }
+        Some(resolve_path(root, template))
+    }
+}
+
+fn validate_icon_size(size: &str, value: &str) -> Result<&'static str> {
+    let ext = Path::new(value)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if size == "scalable" {
+        if ext != "svg" {
+            bail!("linux.icons.scalable must be an .svg file");
+        }
+        return Ok("svg");
+    }
+    let Some((w, h)) = size.split_once('x') else {
+        bail!("linux.icons key '{size}' must be 'scalable' or 'WxH'");
+    };
+    if w.parse::<u32>().is_err() || h.parse::<u32>().is_err() {
+        bail!("linux.icons key '{size}' must be 'scalable' or 'WxH'");
+    }
+    match ext.as_str() {
+        "png" => Ok("png"),
+        "xpm" => Ok("xpm"),
+        _ => bail!("linux.icons.{size} must be a .png or .xpm file"),
+    }
+}
+
+fn resolve_path(root: &Path, value: &str) -> PathBuf {
+    let path = Path::new(value);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    }
+}

@@ -1,14 +1,42 @@
-use anyhow::{Context, Result};
+use std::path::Path;
 
+use anyhow::{Context, Result};
+use serde::Deserialize;
+
+use crate::cargo_manifest::CargoManifest;
+use crate::config::BreadboxConfig;
 use crate::formats::Format;
 use crate::output;
 use crate::pipeline::BuildContext;
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Config {}
+
 pub(super) static FORMAT: Format = Format {
     name: "raw",
+    label: "RAW",
+    hosts: &[],
+    capabilities: &[],
+    install_targets: &[],
+    validate_manifest,
+    validate_config,
     build,
     dependencies: &[],
 };
+
+fn validate_manifest(_manifest: &CargoManifest) -> Result<()> {
+    Ok(())
+}
+
+fn validate_config(breadbox: &BreadboxConfig, _root: &Path) -> Result<()> {
+    let _config = raw_config(breadbox)?;
+    Ok(())
+}
+
+fn raw_config(breadbox: &BreadboxConfig) -> Result<Config> {
+    Ok(breadbox.formats.section("raw")?.unwrap_or_default())
+}
 
 pub(super) fn build(context: &BuildContext) -> Result<()> {
     let config = context.config;
@@ -54,6 +82,6 @@ pub(super) fn build(context: &BuildContext) -> Result<()> {
         std::fs::set_permissions(&destination, permissions)?;
     }
 
-    output::artifact(&context.format.name().to_uppercase(), &destination);
+    output::artifact(context.format.label(), &destination);
     Ok(())
 }

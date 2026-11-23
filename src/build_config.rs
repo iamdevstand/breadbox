@@ -8,6 +8,7 @@ use crate::cli::{PathArgs, invocation};
 use crate::config::BreadboxConfig;
 use crate::dependencies;
 use crate::formats::Format;
+use crate::install::ResolvedInstall;
 use crate::output;
 
 #[derive(Debug, Clone)]
@@ -19,6 +20,7 @@ pub struct BuildConfig {
     pub target_dir: PathBuf,
     pub manifest: CargoManifest,
     pub breadbox: BreadboxConfig,
+    pub resolved: ResolvedInstall,
     pub formats: Vec<Format>,
     pub arch: Arch,
     pub profile: String,
@@ -43,7 +45,11 @@ impl BuildConfig {
 
         dependencies::require(&resolved.project_root, &[dependencies::CARGO], &invocation)?;
         let manifest = CargoManifest::load(&resolved.manifest_path)?;
+        crate::formats::validate_manifest(&manifest, &formats)?;
         let breadbox = BreadboxConfig::load(resolved.config_path.as_deref())?;
+        let install =
+            ResolvedInstall::resolve(&breadbox.install, &formats, &resolved.project_root)?;
+        breadbox.validate(&formats, &resolved.project_root)?;
 
         Ok(Self {
             project_root: resolved.project_root,
@@ -53,6 +59,7 @@ impl BuildConfig {
             target_dir: manifest.target_directory.clone(),
             manifest,
             breadbox,
+            resolved: install,
             formats,
             arch: Arch::detect()?,
             profile,
@@ -74,17 +81,7 @@ impl BuildConfig {
     }
 
     pub fn print_summary(&self) {
-        output::config_summary(
-            self.app_name(),
-            &self
-                .formats
-                .iter()
-                .map(|format| format.name())
-                .collect::<Vec<_>>()
-                .join(" "),
-            &self.project_root,
-            &self.manifest.version,
-        );
+        output::config_summary(self);
     }
 }
 

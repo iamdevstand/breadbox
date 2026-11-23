@@ -1,13 +1,25 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
+
+use crate::components::ComponentsConfig;
+use crate::formats::Format;
+use crate::formats::config::FormatsConfig;
+use crate::install::InstallConfig;
+use crate::linux::config::LinuxConfig;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct BreadboxConfig {
     pub app_name: Option<String>,
-    pub license_file: Option<String>,
+    pub identifier: Option<String>,
+    pub description_long: Option<String>,
+    pub categories: Option<String>,
+    pub components: ComponentsConfig,
+    pub linux: LinuxConfig,
+    pub install: InstallConfig,
+    pub formats: FormatsConfig,
 }
 
 impl BreadboxConfig {
@@ -22,6 +34,40 @@ impl BreadboxConfig {
     }
 
     pub fn app_name<'a>(&'a self, fallback: &'a str) -> &'a str {
-        self.app_name.as_deref().unwrap_or(fallback)
+        value(self.app_name.as_deref()).unwrap_or(fallback)
     }
+
+    pub fn identifier(&self) -> Result<&str> {
+        let identifier = require_value(self.identifier.as_deref(), "identifier")?.trim();
+        if identifier == "."
+            || identifier == ".."
+            || !identifier
+                .chars()
+                .all(|value| value.is_ascii_alphanumeric() || matches!(value, '.' | '_' | '-'))
+        {
+            anyhow::bail!("identifier must be a single safe filename component");
+        }
+        Ok(identifier)
+    }
+
+    pub fn description_long(&self) -> Result<&str> {
+        require_value(self.description_long.as_deref(), "description-long")
+    }
+
+    pub fn categories(&self) -> Result<&str> {
+        require_value(self.categories.as_deref(), "categories")
+    }
+
+    pub fn validate(&self, formats: &[Format], root: &Path) -> Result<()> {
+        crate::components::validate(self, root)?;
+        crate::formats::validate_config(self, formats, root)
+    }
+}
+
+fn value(value: Option<&str>) -> Option<&str> {
+    value.filter(|value| !value.trim().is_empty())
+}
+
+fn require_value<'a>(input: Option<&'a str>, label: &str) -> Result<&'a str> {
+    value(input).ok_or_else(|| anyhow!("missing required config field: {label}"))
 }

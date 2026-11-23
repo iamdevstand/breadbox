@@ -17,8 +17,12 @@ path = "src/lib.rs"
 [features]
 default = [
   "raw",
+  "rpm",
+  "component-browser-registration",
 ]
 raw = []
+rpm = []
+component-browser-registration = []
 
 [dependencies]
 anstream = "1"

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::build_config::BuildConfig;
 use crate::cancel;
+use crate::components;
 use crate::dependencies;
 use crate::formats::{Format, required_dependencies};
 use crate::output;
@@ -78,10 +79,15 @@ pub fn run(config: &BuildConfig) -> Result<()> {
     let temp_path = temp.path().to_path_buf();
     output::temp(&temp_path);
 
+    if let Err(error) = components::prepare(config, &temp_path) {
+        preserve_temp(temp, config);
+        return Err(error);
+    }
+
     let mut failed = Vec::new();
     for format in &config.formats {
         if cancel::requested() {
-            preserve_temp(temp, config.keep_temp);
+            preserve_temp(temp, config);
             return Err(cancel::interrupted());
         }
         let context = BuildContext {
@@ -89,10 +95,10 @@ pub fn run(config: &BuildConfig) -> Result<()> {
             temp: &temp_path,
             format: *format,
         };
-        let label = format!("Building {}", format.name().to_uppercase());
+        let label = format!("Building {}", format.label());
         if let Err(error) = step(&label, || format.build(&context)) {
             if cancel::requested() {
-                preserve_temp(temp, config.keep_temp);
+                preserve_temp(temp, config);
                 return Err(error);
             }
             failed.push((format.name().to_string(), error));
@@ -100,12 +106,12 @@ pub fn run(config: &BuildConfig) -> Result<()> {
     }
 
     if cancel::requested() {
-        preserve_temp(temp, config.keep_temp);
+        preserve_temp(temp, config);
         return Err(cancel::interrupted());
     }
 
     if failed.is_empty() {
-        preserve_temp(temp, config.keep_temp);
+        preserve_temp(temp, config);
         return Ok(());
     }
 
@@ -122,8 +128,8 @@ pub fn run(config: &BuildConfig) -> Result<()> {
     )
 }
 
-fn preserve_temp(temp: TempDir, keep: bool) {
-    if keep {
+fn preserve_temp(temp: TempDir, config: &BuildConfig) {
+    if config.keep_temp {
         let kept = temp.keep();
         output::temp_kept(&kept);
     }

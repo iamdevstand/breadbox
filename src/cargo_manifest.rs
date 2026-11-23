@@ -9,6 +9,10 @@ use serde::Deserialize;
 pub struct CargoManifest {
     pub package_name: String,
     pub version: String,
+    pub description: Option<String>,
+    pub repository: Option<String>,
+    pub license: Option<String>,
+    pub authors: Vec<String>,
     pub binary_name: String,
     pub binary_source: PathBuf,
     pub binary_required_features: Vec<String>,
@@ -29,6 +33,11 @@ struct CargoMetadata {
 struct Package {
     name: String,
     version: String,
+    description: Option<String>,
+    repository: Option<String>,
+    license: Option<String>,
+    #[serde(default)]
+    authors: Vec<String>,
     manifest_path: PathBuf,
     default_run: Option<String>,
     #[serde(default)]
@@ -98,6 +107,10 @@ impl CargoManifest {
         Ok(Self {
             package_name: package.name,
             version: package.version,
+            description: package.description,
+            repository: package.repository,
+            license: package.license,
+            authors: package.authors,
             binary_name,
             binary_source,
             binary_required_features,
