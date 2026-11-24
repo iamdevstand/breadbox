@@ -3,14 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 use clap::Args as ClapArgs;
 
-use crate::{
-    arch::Arch,
-    build_config::{ResolvedPaths, resolve_binary_path, resolve_out_dir},
-    cargo_manifest::CargoManifest,
-    cli::PathArgs,
-    config::BreadboxConfig,
-    output,
-};
+use crate::{cli::PathArgs, output, project::ProjectSnapshot};
 
 #[derive(ClapArgs, Debug)]
 pub struct InfoArgs {
@@ -30,34 +23,40 @@ impl InfoArgs {
 }
 
 fn run(paths: &PathArgs, profile: &str) -> Result<()> {
-    let paths = ResolvedPaths::resolve(paths)?;
-    let manifest = CargoManifest::load(&paths.manifest_path)?;
-    let config = BreadboxConfig::load(paths.config_path.as_deref())?;
-    let arch = Arch::detect()?;
-
-    let out_dir = resolve_out_dir(&paths.project_root, None);
-    let binary_path =
-        resolve_binary_path(&manifest.target_directory, profile, &manifest.binary_name);
+    let snapshot = ProjectSnapshot::resolve(paths, profile, None)?;
+    let config = snapshot.breadbox_config()?;
 
     output::info_header();
-    output::field("app", config.app_name(&manifest.package_name));
-    output::field("package", &manifest.package_name);
-    output::field("version", &manifest.version);
-    output::field("bin", &manifest.binary_name);
-    output::field("source", manifest.binary_source.display());
-    output::field("run", display_option(manifest.default_run.as_deref()));
-    output::field("features", display_list(&manifest.default_features));
-    output::field("requires", display_list(&manifest.binary_required_features));
-    output::field("arch", arch.as_str());
+    output::field("app", config.app_name(&snapshot.manifest.package_name));
+    output::field("package", &snapshot.manifest.package_name);
+    output::field("version", &snapshot.manifest.version);
+    output::field("bin", &snapshot.manifest.binary_name);
+    output::field("source", snapshot.manifest.binary_source.display());
+    output::field(
+        "run",
+        display_option(snapshot.manifest.default_run.as_deref()),
+    );
+    output::field(
+        "features",
+        display_list(&snapshot.manifest.default_features),
+    );
+    output::field(
+        "requires",
+        display_list(&snapshot.manifest.binary_required_features),
+    );
+    output::field("arch", snapshot.arch.as_str());
     output::field("profile", profile);
     output::field("formats", display_formats());
-    output::field("root", paths.project_root.display());
-    output::field("manifest", paths.manifest_path.display());
-    output::field("config", display_path(paths.config_path.as_deref()));
-    output::field("workspace", manifest.workspace_root.display());
-    output::field("out", out_dir.display());
-    output::field("target", manifest.target_directory.display());
-    output::field("exe", binary_path.display());
+    output::field("root", snapshot.paths.project_root.display());
+    output::field("manifest", snapshot.paths.manifest_path.display());
+    output::field(
+        "config",
+        display_path(snapshot.paths.config_path.as_deref()),
+    );
+    output::field("workspace", snapshot.manifest.workspace_root.display());
+    output::field("out", snapshot.out_dir.display());
+    output::field("target", snapshot.manifest.target_directory.display());
+    output::field("exe", snapshot.binary_path().display());
 
     Ok(())
 }

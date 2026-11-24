@@ -11,6 +11,7 @@ mod install;
 mod linux;
 mod output;
 mod pipeline;
+mod project;
 
 /// The entry point that's used to invoke breadbox from a bin
 pub fn start() {

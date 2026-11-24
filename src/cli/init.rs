@@ -7,8 +7,8 @@ use anyhow::{Context, Result, bail};
 use clap::Args as ClapArgs;
 
 use super::PathArgs;
-use crate::build_config::{resolve_path, resolve_project_root};
 use crate::output;
+use crate::project::{resolve_path, resolve_project_root};
 
 use self::generate::{discover_breadbox_dir, discover_features, manifest_from_dir, render_shims};
 

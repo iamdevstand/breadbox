@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use super::{GeneratedFiles, GeneratedKind, InitContext};
-use crate::build_config::resolve_path;
+use crate::project::resolve_path;
 
 const DEFAULT_BREADBOX_DIR: &str = "breadbox";
 const MAX_DISCOVERY_DEPTH: usize = 4;

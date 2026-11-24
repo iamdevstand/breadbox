@@ -71,7 +71,7 @@ pub(super) fn build(context: &BuildContext) -> Result<()> {
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::copy(&source, &destination)
+    std::fs::copy(source, &destination)
         .with_context(|| format!("cannot copy binary to {}", destination.display()))?;
 
     #[cfg(unix)]

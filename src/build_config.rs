@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
@@ -10,6 +10,7 @@ use crate::dependencies;
 use crate::formats::Format;
 use crate::install::ResolvedInstall;
 use crate::output;
+use crate::project::{ProjectSnapshot, ResolvedPaths};
 
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
@@ -20,6 +21,7 @@ pub struct BuildConfig {
     pub target_dir: PathBuf,
     pub manifest: CargoManifest,
     pub breadbox: BreadboxConfig,
+    pub binary_path: PathBuf,
     pub resolved: ResolvedInstall,
     pub formats: Vec<Format>,
     pub arch: Arch,
@@ -38,30 +40,33 @@ impl BuildConfig {
         keep_temp: bool,
     ) -> Result<Self> {
         let invocation = invocation();
-        let resolved = ResolvedPaths::resolve(paths)?;
-        let out_dir = resolve_out_dir(&resolved.project_root, out_dir);
-
+        let resolved_paths = ResolvedPaths::resolve(paths)?;
         let formats = crate::formats::resolve_selected(formats)?;
 
-        dependencies::require(&resolved.project_root, &[dependencies::CARGO], &invocation)?;
-        let manifest = CargoManifest::load(&resolved.manifest_path)?;
-        crate::formats::validate_manifest(&manifest, &formats)?;
-        let breadbox = BreadboxConfig::load(resolved.config_path.as_deref())?;
+        dependencies::require(
+            &resolved_paths.project_root,
+            &[dependencies::CARGO],
+            &invocation,
+        )?;
+        let snapshot = ProjectSnapshot::resolve(paths, &profile, out_dir)?;
+        crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
+        let breadbox = snapshot.breadbox_config()?;
         let install =
-            ResolvedInstall::resolve(&breadbox.install, &formats, &resolved.project_root)?;
-        breadbox.validate(&formats, &resolved.project_root)?;
+            ResolvedInstall::resolve(&breadbox.install, &formats, &resolved_paths.project_root)?;
+        breadbox.validate(&formats, &resolved_paths.project_root)?;
 
         Ok(Self {
-            project_root: resolved.project_root,
+            project_root: resolved_paths.project_root,
             invocation,
-            manifest_path: resolved.manifest_path,
-            out_dir,
-            target_dir: manifest.target_directory.clone(),
-            manifest,
+            manifest_path: resolved_paths.manifest_path,
+            out_dir: snapshot.out_dir,
+            target_dir: snapshot.manifest.target_directory.clone(),
+            manifest: snapshot.manifest,
             breadbox,
+            binary_path: snapshot.binary_path,
             resolved: install,
             formats,
-            arch: Arch::detect()?,
+            arch: snapshot.arch,
             profile,
             locked,
             keep_temp,
@@ -76,95 +81,11 @@ impl BuildConfig {
         &self.target_dir
     }
 
-    pub fn binary_path(&self) -> PathBuf {
-        resolve_binary_path(&self.target_dir, &self.profile, &self.manifest.binary_name)
+    pub fn binary_path(&self) -> &Path {
+        &self.binary_path
     }
 
     pub fn print_summary(&self) {
         output::config_summary(self);
     }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ResolvedPaths {
-    pub(crate) project_root: PathBuf,
-    pub(crate) manifest_path: PathBuf,
-    pub(crate) config_path: Option<PathBuf>,
-}
-
-pub(crate) fn resolve_project_root(paths: &PathArgs) -> Result<PathBuf> {
-    paths
-        .project_root
-        .clone()
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()))
-        .canonicalize()
-        .with_context(|| "cannot resolve project root")
-}
-
-pub(crate) fn resolve_path(root: &Path, path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        root.join(path)
-    }
-}
-
-impl ResolvedPaths {
-    pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
-        let project_root = resolve_project_root(paths)?;
-
-        let manifest_path = resolve_path(
-            &project_root,
-            paths
-                .manifest_path
-                .as_deref()
-                .unwrap_or(Path::new("Cargo.toml")),
-        )
-        .canonicalize()
-        .with_context(|| "cannot resolve consumer manifest")?;
-
-        let config_path = match paths.config_path.as_deref() {
-            Some(path) => Some(
-                resolve_path(&project_root, path)
-                    .canonicalize()
-                    .with_context(|| "cannot resolve breadbox config")?,
-            ),
-            None => {
-                let default = project_root.join("breadbox.toml");
-                if default.is_file() {
-                    Some(
-                        default
-                            .canonicalize()
-                            .with_context(|| "cannot resolve breadbox config")?,
-                    )
-                } else {
-                    None
-                }
-            }
-        };
-
-        Ok(Self {
-            project_root,
-            manifest_path,
-            config_path,
-        })
-    }
-}
-
-pub(crate) fn resolve_out_dir(project_root: &Path, out_dir: Option<&Path>) -> PathBuf {
-    resolve_path(project_root, out_dir.unwrap_or(Path::new("dist")))
-}
-
-pub(crate) fn resolve_binary_path(target_dir: &Path, profile: &str, binary_name: &str) -> PathBuf {
-    let name = if cfg!(windows) {
-        format!("{binary_name}.exe")
-    } else {
-        binary_name.to_string()
-    };
-    let profile = match profile {
-        "dev" | "test" | "debug" => "debug",
-        "release" | "bench" => "release",
-        other => other,
-    };
-    target_dir.join(profile).join(name)
 }

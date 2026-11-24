@@ -3,10 +3,10 @@ use clap::Args as ClapArgs;
 
 use super::{FormatArgs, PathArgs};
 use crate::{
-    build_config::resolve_project_root,
     dependencies,
     formats::{self, required_dependencies},
     output,
+    project::resolve_project_root,
 };
 
 #[derive(ClapArgs, Debug)]
