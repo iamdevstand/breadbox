@@ -16,6 +16,8 @@ mod appimage;
 pub mod config;
 #[cfg(feature = "deb")]
 pub(crate) mod deb;
+#[cfg(feature = "pkg")]
+pub(crate) mod pkg;
 #[cfg(feature = "raw")]
 mod raw;
 #[cfg(feature = "rpm")]
@@ -26,6 +28,8 @@ static FORMATS: &[Format] = &[
     appimage::FORMAT,
     #[cfg(feature = "deb")]
     deb::FORMAT,
+    #[cfg(feature = "pkg")]
+    pkg::FORMAT,
     #[cfg(feature = "raw")]
     raw::FORMAT,
     #[cfg(feature = "rpm")]
