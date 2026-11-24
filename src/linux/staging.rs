@@ -66,6 +66,8 @@ pub fn stage(
         }
     }
 
+    crate::components::stage_linux(config, root, format, &mut files)?;
+
     Ok(StagedPaths {
         binary,
         desktop,
@@ -73,7 +75,7 @@ pub fn stage(
     })
 }
 
-fn push_file(files: &mut Vec<StagedInstallFile>, destination: PathBuf, role: FileRole) {
+pub(crate) fn push_file(files: &mut Vec<StagedInstallFile>, destination: PathBuf, role: FileRole) {
     if let Some(file) = files
         .iter_mut()
         .find(|file| file.destination == destination)

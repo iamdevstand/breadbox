@@ -69,7 +69,7 @@ impl BreadboxConfig {
     }
 
     pub fn validate(&self, formats: &[Format], root: &Path) -> Result<()> {
-        crate::components::validate(self, root)?;
+        crate::components::validate(self, root, formats)?;
         crate::formats::validate_config(self, formats, root)
     }
 }

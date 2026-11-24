@@ -20,11 +20,13 @@ default = [
   "rpm",
   "appimage",
   "component-browser-registration",
+  "component-license",
 ]
 raw = []
 rpm = []
 appimage = []
 component-browser-registration = []
+component-license = []
 
 [dependencies]
 anstream = "1"
