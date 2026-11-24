@@ -79,6 +79,7 @@ pub(crate) struct ProjectSnapshot {
     pub(crate) manifest: CargoManifest,
     pub(crate) arch: Arch,
     pub(crate) out_dir: PathBuf,
+    pub(crate) profile: String,
     pub(crate) binary_path: PathBuf,
 }
 
@@ -95,12 +96,13 @@ impl ProjectSnapshot {
             manifest,
             arch,
             out_dir,
+            profile: profile.to_string(),
             binary_path,
         })
     }
 
     pub(crate) fn breadbox_config(&self) -> Result<BreadboxConfig> {
-        BreadboxConfig::load(self.paths.config_path.as_deref())
+        BreadboxConfig::load(self.paths.config_path.as_deref(), self)
     }
 
     pub(crate) fn binary_path(&self) -> &Path {

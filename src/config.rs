@@ -7,7 +7,9 @@ use crate::components::ComponentsConfig;
 use crate::formats::Format;
 use crate::formats::config::FormatsConfig;
 use crate::install::InstallConfig;
+use crate::interpolation::expand;
 use crate::linux::config::LinuxConfig;
+use crate::project::ProjectSnapshot;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -23,14 +25,21 @@ pub struct BreadboxConfig {
 }
 
 impl BreadboxConfig {
-    pub fn load(path: Option<&Path>) -> Result<Self> {
+    pub fn load(path: Option<&Path>, snapshot: &ProjectSnapshot) -> Result<Self> {
         let Some(path) = path else {
             return Ok(Self::default());
         };
 
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read config: {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("cannot parse config: {}", path.display()))
+        let mut raw: toml::Value = toml::from_str(&text)
+            .with_context(|| format!("cannot parse config: {}", path.display()))?;
+        expand(&mut raw, snapshot)
+            .with_context(|| format!("cannot interpolate config: {}", path.display()))?;
+        let config: Self = raw
+            .try_into()
+            .with_context(|| format!("cannot parse config: {}", path.display()))?;
+        Ok(config)
     }
 
     pub fn app_name<'a>(&'a self, fallback: &'a str) -> &'a str {

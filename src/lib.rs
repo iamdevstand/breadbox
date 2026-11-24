@@ -8,6 +8,7 @@ mod config;
 mod dependencies;
 mod formats;
 mod install;
+mod interpolation;
 mod linux;
 mod output;
 mod pipeline;
