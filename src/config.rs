@@ -39,6 +39,7 @@ impl BreadboxConfig {
         let config: Self = raw
             .try_into()
             .with_context(|| format!("cannot parse config: {}", path.display()))?;
+        config.install.validate()?;
         Ok(config)
     }
 

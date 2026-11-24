@@ -11,6 +11,7 @@ use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
 use crate::formats::Format;
+use crate::linux::install::FileRole;
 use crate::linux::{self, install as linux_install, staging};
 use crate::output;
 use crate::pipeline::{self, BuildContext};
@@ -108,7 +109,7 @@ pub(super) fn build(context: &BuildContext) -> Result<()> {
     }
     let source_dir = rpmbuild_dir.join("SOURCES").join(package_name);
     fs::create_dir_all(&source_dir)?;
-    staging::stage(&source_dir, config, &desktop)?;
+    let staged = staging::stage(&source_dir, config, &desktop, context.format)?;
 
     let description = config.manifest.description.as_deref().unwrap_or("");
     let license_name = config.manifest.license.as_deref().unwrap_or("");
@@ -155,7 +156,7 @@ pub(super) fn build(context: &BuildContext) -> Result<()> {
         String::new(),
         "%files".to_string(),
     ]);
-    spec.extend(file_entries(&source_dir)?);
+    spec.extend(file_entries(&source_dir, &staged));
 
     let spec_path = rpmbuild_dir
         .join("SPECS")
@@ -185,36 +186,27 @@ fn rpm_arch(arch: Arch) -> &'static str {
     }
 }
 
-fn file_entries(root: &Path) -> Result<Vec<String>> {
-    let mut files = Vec::new();
-    collect_files(root, root, &mut files)?;
-    files.sort();
-    Ok(files
-        .into_iter()
-        .map(|path| {
-            let unix = path.to_string_lossy().replace('\\', "/");
-            if unix.starts_with("/usr/share/licenses/") {
+fn file_entries(root: &Path, staged: &staging::StagedPaths) -> Vec<String> {
+    let mut entries = Vec::new();
+    for file in &staged.files {
+        let relative = file
+            .destination
+            .strip_prefix(root)
+            .unwrap_or(&file.destination);
+        let unix = Path::new("/").join(relative).to_string_lossy().into_owned();
+        let entry = match file.role {
+            FileRole::License | FileRole::Copyright => format!("%license {unix}"),
+            FileRole::Doc => format!("%doc {unix}"),
+            FileRole::Config => format!("%config(noreplace) {unix}"),
+            FileRole::Data if unix.starts_with("/usr/share/licenses/") => {
                 format!("%license {unix}")
-            } else {
-                unix
             }
-        })
-        .collect())
-}
-
-fn collect_files(base: &Path, dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(dir).with_context(|| format!("cannot read {}", dir.display()))? {
-        let entry = entry?;
-        let path = entry.path();
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            collect_files(base, &path, files)?;
-        } else if file_type.is_file() {
-            let rel = path.strip_prefix(base).unwrap();
-            files.push(Path::new("/").join(rel));
-        }
+            FileRole::Data => unix,
+        };
+        entries.push(entry);
     }
-    Ok(())
+    entries.sort();
+    entries
 }
 
 fn rpm_version_release(version: &str) -> (String, String) {

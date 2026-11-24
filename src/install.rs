@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde::Deserialize;
 
 use crate::formats::Format;
@@ -31,11 +30,11 @@ impl InstallTarget {
         self.key
     }
 
-    fn validate_base(self, base: Option<&str>, id: &str) -> Result<()> {
+    pub(crate) fn validate_base(self, base: Option<&str>, id: &str) -> Result<()> {
         (self.validate_base)(base, id)
     }
 
-    fn validate_destination(self, destination: &str, id: &str) -> Result<()> {
+    pub(crate) fn validate_destination(self, destination: &str, id: &str) -> Result<()> {
         (self.validate_destination)(destination, id)
     }
 }
@@ -51,60 +50,59 @@ impl Eq for InstallTarget {}
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct InstallConfig {
+    pub linux: Option<crate::linux::install::InstallFiles>,
     #[serde(flatten)]
-    pub targets: BTreeMap<String, InstallFiles>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct InstallFiles {
-    #[serde(default)]
-    pub files: BTreeMap<String, InstallFile>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct InstallFile {
-    pub source: String,
-    pub destination: String,
-    #[serde(default)]
-    pub recursive: bool,
-    pub base: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ResolvedInstallFile {
-    pub id: String,
-    pub source: PathBuf,
-    pub destination: PathBuf,
-    pub recursive: bool,
+    targets: BTreeMap<String, toml::Value>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedInstall {
-    targets: BTreeMap<String, Vec<ResolvedInstallFile>>,
+    linux: Vec<crate::linux::install::ResolvedInstallFile>,
 }
 
 impl ResolvedInstall {
     pub fn resolve(config: &InstallConfig, formats: &[Format], root: &Path) -> Result<Self> {
-        config.validate_targets(&crate::formats::enabled_formats())?;
+        let enabled = crate::formats::enabled_formats();
+        config.validate_targets(&enabled)?;
         let mut resolved = Self::default();
         for target in crate::formats::install_targets(formats) {
-            let Some(files) = config.targets.get(target.key()) else {
-                continue;
-            };
-            let files = resolve_files(root, target, &files.files)?;
-            resolved.targets.insert(target.key().to_string(), files);
+            match target.key() {
+                "linux" => {
+                    let Some(files) = config.linux.as_ref() else {
+                        continue;
+                    };
+                    resolved.linux = crate::linux::install::resolve_files(
+                        root, target, files, formats, &enabled,
+                    )?;
+                }
+                other => bail!("install target '{other}' has no resolver"),
+            }
         }
         Ok(resolved)
     }
 
-    pub fn files(&self, target: &str) -> &[ResolvedInstallFile] {
-        self.targets.get(target).map_or(&[], Vec::as_slice)
+    pub fn linux_files_for(
+        &self,
+        format: Format,
+    ) -> Vec<&crate::linux::install::ResolvedInstallFile> {
+        self.linux
+            .iter()
+            .filter(|file| match &file.formats {
+                Some(formats) => formats.contains(&format),
+                None => true,
+            })
+            .collect()
     }
 }
 
 impl InstallConfig {
+    pub fn validate(&self) -> Result<()> {
+        if let Some(files) = &self.linux {
+            files.validate(&crate::formats::enabled_formats())?;
+        }
+        Ok(())
+    }
+
     fn validate_targets(&self, formats: &[Format]) -> Result<()> {
         let known = formats
             .iter()
@@ -120,40 +118,7 @@ impl InstallConfig {
     }
 }
 
-fn resolve_files(
-    root: &Path,
-    target: InstallTarget,
-    files: &BTreeMap<String, InstallFile>,
-) -> Result<Vec<ResolvedInstallFile>> {
-    let mut resolved = Vec::new();
-    for (id, file) in files {
-        let source = resolve_source(root, &file.source, id)?;
-        target.validate_base(file.base.as_deref(), id)?;
-        let destination = resolve_destination(target, &file.destination, id)?;
-        let recursive = if source.is_dir() {
-            true
-        } else if source.is_file() {
-            if file.recursive {
-                bail!("install file '{id}' sets recursive=true but source is a file");
-            }
-            false
-        } else {
-            bail!(
-                "install file '{id}' source does not exist: {}",
-                source.display()
-            );
-        };
-        resolved.push(ResolvedInstallFile {
-            id: id.clone(),
-            source,
-            destination,
-            recursive,
-        });
-    }
-    Ok(resolved)
-}
-
-fn resolve_source(root: &Path, source: &str, id: &str) -> Result<PathBuf> {
+pub(crate) fn resolve_source(root: &Path, source: &str, id: &str) -> Result<PathBuf> {
     if source.trim().is_empty() {
         bail!("install file '{id}' has empty source");
     }
@@ -165,47 +130,11 @@ fn resolve_source(root: &Path, source: &str, id: &str) -> Result<PathBuf> {
     })
 }
 
-fn resolve_destination(target: InstallTarget, destination: &str, id: &str) -> Result<PathBuf> {
+pub(crate) fn resolve_destination(
+    target: InstallTarget,
+    destination: &str,
+    id: &str,
+) -> Result<PathBuf> {
     target.validate_destination(destination, id)?;
     Ok(PathBuf::from(destination))
-}
-
-pub fn copy_install_file(destination: &Path, file: &ResolvedInstallFile) -> Result<()> {
-    if file.recursive {
-        copy_dir_recursive(&file.source, destination)
-    } else {
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("cannot create directory: {}", parent.display()))?;
-        }
-        fs::copy(&file.source, destination).with_context(|| {
-            format!(
-                "cannot copy install file '{}' to {}",
-                file.id,
-                destination.display()
-            )
-        })?;
-        Ok(())
-    }
-}
-
-fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<()> {
-    fs::create_dir_all(destination)
-        .with_context(|| format!("cannot create directory: {}", destination.display()))?;
-    for entry in fs::read_dir(source)
-        .with_context(|| format!("cannot read directory: {}", source.display()))?
-    {
-        let entry = entry?;
-        let path = entry.path();
-        let target = destination.join(entry.file_name());
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            copy_dir_recursive(&path, &target)?;
-        } else if file_type.is_file() {
-            fs::copy(&path, &target).with_context(|| {
-                format!("cannot copy {} to {}", path.display(), target.display())
-            })?;
-        }
-    }
-    Ok(())
 }

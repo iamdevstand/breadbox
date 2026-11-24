@@ -60,7 +60,7 @@ fn build(context: &BuildContext) -> Result<()> {
         .join(format!("{}.AppDir", config.manifest.package_name));
     fs::create_dir_all(&appdir)
         .with_context(|| format!("cannot create directory: {}", appdir.display()))?;
-    let staged = staging::stage(&appdir, config, &desktop)?;
+    let staged = staging::stage(&appdir, config, &desktop, context.format)?;
 
     let top_desktop = appdir.join(format!("{identifier}.desktop"));
     fs::copy(&staged.desktop, &top_desktop)
