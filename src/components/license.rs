@@ -71,6 +71,13 @@ impl Component for License {
                 .join(&config.manifest.package_name)
                 .join(name),
             "appimage" => root.join(name),
+            #[cfg(feature = "deb")]
+            "deb" => root
+                .join("usr/share/doc")
+                .join(crate::formats::deb::package_name(
+                    &config.manifest.package_name,
+                )?)
+                .join("copyright"),
             other if format.has_capability(crate::linux::LINUX_PACKAGE) => {
                 bail!("license component has no layout for format '{other}'")
             }

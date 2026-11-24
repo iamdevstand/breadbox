@@ -17,12 +17,14 @@ path = "src/lib.rs"
 [features]
 default = [
   "raw",
+  "deb",
   "rpm",
   "appimage",
   "component-browser-registration",
   "component-license",
 ]
 raw = []
+deb = []
 rpm = []
 appimage = []
 component-browser-registration = []

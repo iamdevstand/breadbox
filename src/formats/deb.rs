@@ -1,0 +1,346 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{ErrorKind, Read};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+use crate::arch::Arch;
+use crate::build_config::BuildConfig;
+use crate::cargo_manifest::CargoManifest;
+use crate::config::BreadboxConfig;
+use crate::dependencies::Dependency;
+use crate::formats::Format;
+use crate::linux::{self, install as linux_install, staging};
+use crate::output;
+use crate::pipeline::{self, BuildContext};
+
+const DPKG_SHLIBDEPS: Dependency =
+    Dependency::tool_with_message("dpkg-shlibdeps", "Install dpkg-dev on a dpkg-based system");
+const DPKG_DEB: Dependency =
+    Dependency::tool_with_message("dpkg-deb", "Install dpkg on a dpkg-based system");
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct Config {
+    extra_depends: Vec<String>,
+}
+
+impl Config {
+    fn validate(&self) -> Result<()> {
+        validate_dependency_clauses(&self.extra_depends, "formats.deb.extra-depends")
+    }
+
+    fn extra_depends(&self) -> Vec<&str> {
+        normalized_list(&self.extra_depends)
+    }
+}
+
+pub(super) static FORMAT: Format = Format {
+    name: "deb",
+    label: "DEB",
+    hosts: &["linux"],
+    capabilities: &[linux::LINUX_PACKAGE],
+    install_targets: &[linux_install::TARGET],
+    validate_manifest,
+    validate_config,
+    build,
+    dependencies: &[DPKG_SHLIBDEPS, DPKG_DEB],
+};
+
+pub(crate) fn package_name(name: &str) -> Result<String> {
+    let mut output = String::new();
+    for character in name.chars() {
+        let character = character.to_ascii_lowercase();
+        if character.is_ascii_alphanumeric() || matches!(character, '.' | '+' | '-') {
+            output.push(character);
+        } else if character == '_' {
+            output.push('-');
+        } else {
+            bail!("package name '{name}' cannot be converted to a Debian package name");
+        }
+    }
+    if !output
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_alphanumeric())
+    {
+        bail!("package name '{name}' cannot be converted to a Debian package name");
+    }
+    if output.chars().count() < 2 {
+        bail!("package name '{name}' must be at least two characters for deb builds");
+    }
+    Ok(output)
+}
+
+fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
+    package_name(&manifest.package_name)?;
+    validate_field(
+        "[package].description",
+        manifest.description.as_deref(),
+        true,
+    )?;
+    validate_field(
+        "[package].repository",
+        manifest.repository.as_deref(),
+        false,
+    )?;
+    validate_field(
+        "[package].authors[0]",
+        manifest.authors.first().map(String::as_str),
+        true,
+    )
+}
+
+fn validate_config(breadbox: &BreadboxConfig, _root: &Path) -> Result<()> {
+    deb_config(breadbox)?.validate()
+}
+
+fn deb_config(breadbox: &BreadboxConfig) -> Result<Config> {
+    Ok(breadbox.formats.section("deb")?.unwrap_or_default())
+}
+
+fn build(context: &BuildContext) -> Result<()> {
+    let config = context.config;
+    let deb_dir = context.temp.join("deb");
+    let debian_dir = deb_dir.join("debian");
+    let stage = deb_dir.join("stage");
+    fs::create_dir_all(&debian_dir)
+        .with_context(|| format!("cannot create directory: {}", debian_dir.display()))?;
+    fs::write(debian_dir.join("control"), "")
+        .with_context(|| format!("cannot write {}", debian_dir.join("control").display()))?;
+
+    let desktop = crate::linux::desktop::generate(config)?;
+    let staged = staging::stage(&stage, config, &desktop, context.format)?;
+    let binaries = elf_paths(&staged)?;
+    let deb_settings = deb_config(&config.breadbox)?;
+    let extra_depends = deb_settings.extra_depends();
+    let depends = resolve_depends(&deb_dir, &binaries, &extra_depends)?;
+    let control = control_contents(config, &stage, depends.as_deref())?;
+    let control_dir = stage.join("DEBIAN");
+    fs::create_dir_all(&control_dir)
+        .with_context(|| format!("cannot create directory: {}", control_dir.display()))?;
+    fs::write(control_dir.join("control"), control)
+        .with_context(|| format!("cannot write {}", control_dir.join("control").display()))?;
+
+    let destination = config.out_dir.join(format!(
+        "{}_{}_{}.deb",
+        package_name(&config.manifest.package_name)?,
+        debian_version(&config.manifest.version),
+        deb_arch(config.arch)
+    ));
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create directory: {}", parent.display()))?;
+    }
+
+    let mut command = Command::new("dpkg-deb");
+    command
+        .arg("--root-owner-group")
+        .arg("--build")
+        .arg(&stage)
+        .arg(&destination);
+    pipeline::execute(&mut command)?;
+    if !destination.is_file() {
+        bail!("dpkg-deb did not produce {}", destination.display());
+    }
+
+    output::artifact(context.format.label(), &destination);
+    Ok(())
+}
+
+fn control_contents(config: &BuildConfig, stage: &Path, depends: Option<&str>) -> Result<String> {
+    let description = config
+        .manifest
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .context("[package].description is required for deb builds")?;
+    let maintainer = config
+        .manifest
+        .authors
+        .first()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .context("[package].authors[0] is required for deb builds")?;
+    let homepage = config
+        .manifest
+        .repository
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    let mut lines = vec![
+        format!("Package: {}", package_name(&config.manifest.package_name)?),
+        format!("Version: {}", debian_version(&config.manifest.version)),
+        format!("Architecture: {}", deb_arch(config.arch)),
+        format!("Maintainer: {maintainer}"),
+        format!("Installed-Size: {}", directory_size_kib(stage)?),
+        "Section: utils".to_string(),
+    ];
+    if let Some(depends) = depends.filter(|value| !value.is_empty()) {
+        lines.push(format!("Depends: {depends}"));
+    }
+    if let Some(homepage) = homepage {
+        lines.push(format!("Homepage: {homepage}"));
+    }
+    lines.push(format!("Description: {description}"));
+    for line in config.breadbox.description_long()?.lines() {
+        if line.is_empty() {
+            lines.push(" .".to_string());
+        } else {
+            lines.push(format!(" {line}"));
+        }
+    }
+    Ok(format!("{}\n", lines.join("\n")))
+}
+
+fn elf_paths(staged: &staging::StagedPaths) -> Result<Vec<PathBuf>> {
+    let mut candidates = BTreeSet::new();
+    candidates.insert(staged.binary.clone());
+    for file in &staged.files {
+        candidates.insert(file.destination.clone());
+    }
+
+    let mut paths = Vec::new();
+    for path in candidates {
+        if !path.is_file() {
+            continue;
+        }
+        let mut file = fs::File::open(&path)
+            .with_context(|| format!("cannot open staged file: {}", path.display()))?;
+        let mut magic = [0u8; 4];
+        match file.read_exact(&mut magic) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => continue,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("cannot read staged file: {}", path.display()));
+            }
+        }
+        if magic == [0x7f, b'E', b'L', b'F'] {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
+fn resolve_depends(root: &Path, binaries: &[PathBuf], extra: &[&str]) -> Result<Option<String>> {
+    if binaries.is_empty() {
+        return Ok(join_dependencies(&[], extra));
+    }
+
+    let mut command = Command::new("dpkg-shlibdeps");
+    command.arg("-O");
+    for binary in binaries {
+        command.arg(binary);
+    }
+    let output = command
+        .current_dir(root)
+        .output()
+        .context("failed to run dpkg-shlibdeps")?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "dpkg-shlibdeps failed: {}",
+            message.trim().lines().next().unwrap_or("unknown error")
+        );
+    }
+    let stdout =
+        String::from_utf8(output.stdout).context("dpkg-shlibdeps produced invalid output")?;
+    let value = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("shlibs:Depends="))
+        .unwrap_or_default()
+        .trim();
+    Ok(join_dependencies(&[value], extra))
+}
+
+fn join_dependencies(values: &[&str], extra: &[&str]) -> Option<String> {
+    let parts = values
+        .iter()
+        .chain(extra.iter())
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
+fn directory_size_kib(path: &Path) -> Result<u64> {
+    let bytes = directory_size_bytes(path)?;
+    Ok(bytes.div_ceil(1024))
+}
+
+fn directory_size_bytes(path: &Path) -> Result<u64> {
+    let mut total = 0;
+    for entry in
+        fs::read_dir(path).with_context(|| format!("cannot read directory: {}", path.display()))?
+    {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            total += directory_size_bytes(&entry.path())?;
+        } else if file_type.is_file() {
+            total += entry.metadata()?.len();
+        }
+    }
+    Ok(total)
+}
+
+fn deb_arch(arch: Arch) -> &'static str {
+    match arch {
+        Arch::X86 => "i386",
+        Arch::X86_64 => "amd64",
+        Arch::Arm => "armhf",
+        Arch::Aarch64 => "arm64",
+    }
+}
+
+fn debian_version(version: &str) -> String {
+    version.replace('-', "~")
+}
+
+fn validate_field(name: &str, value: Option<&str>, required: bool) -> Result<()> {
+    match value {
+        Some(value) => {
+            if value
+                .chars()
+                .any(|character| character == '\n' || character == '\r')
+            {
+                bail!("{name} must not contain newlines in deb builds");
+            }
+            if required && value.trim().is_empty() {
+                bail!("{name} is required for deb builds");
+            }
+        }
+        None if required => bail!("{name} is required for deb builds"),
+        None => {}
+    }
+    Ok(())
+}
+
+fn validate_dependency_clauses(values: &[String], label: &str) -> Result<()> {
+    for value in normalized_list(values) {
+        if value.contains('\n') || value.contains('\r') {
+            bail!("{label} must not contain newlines");
+        }
+    }
+    Ok(())
+}
+
+fn normalized_list(values: &[String]) -> Vec<&str> {
+    values
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect()
+}

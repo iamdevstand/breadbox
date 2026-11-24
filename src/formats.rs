@@ -14,6 +14,8 @@ use crate::pipeline::BuildContext;
 #[cfg(feature = "appimage")]
 mod appimage;
 pub mod config;
+#[cfg(feature = "deb")]
+pub(crate) mod deb;
 #[cfg(feature = "raw")]
 mod raw;
 #[cfg(feature = "rpm")]
@@ -22,6 +24,8 @@ pub(crate) mod rpm;
 static FORMATS: &[Format] = &[
     #[cfg(feature = "appimage")]
     appimage::FORMAT,
+    #[cfg(feature = "deb")]
+    deb::FORMAT,
     #[cfg(feature = "raw")]
     raw::FORMAT,
     #[cfg(feature = "rpm")]
