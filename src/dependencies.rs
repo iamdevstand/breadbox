@@ -195,19 +195,16 @@ fn tool_available(root: &Path, name: &str) -> bool {
     let extensions = pathextensions();
 
     std::env::split_paths(&path).any(|directory| {
-        if is_executable_file(&directory.join(name)) {
-            return true;
-        }
-
         #[cfg(windows)]
         {
-            extensions
-                .iter()
-                .any(|extension| is_executable_file(&directory.join(format!("{name}{extension}"))))
+            is_executable_file(&directory.join(name))
+                || extensions.iter().any(|extension| {
+                    is_executable_file(&directory.join(format!("{name}{extension}")))
+                })
         }
         #[cfg(not(windows))]
         {
-            false
+            is_executable_file(&directory.join(name))
         }
     })
 }
