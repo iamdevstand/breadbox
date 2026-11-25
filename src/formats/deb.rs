@@ -13,6 +13,7 @@ use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
 use crate::formats::Format;
+use crate::linux::install::FileRole;
 use crate::linux::{self, install as linux_install, staging};
 use crate::output;
 use crate::pipeline::{self, BuildContext};
@@ -124,6 +125,7 @@ fn build(context: &BuildContext) -> Result<()> {
         .with_context(|| format!("cannot create directory: {}", control_dir.display()))?;
     fs::write(control_dir.join("control"), control)
         .with_context(|| format!("cannot write {}", control_dir.join("control").display()))?;
+    write_conffiles(&control_dir, &stage, &staged)?;
 
     let destination = config.out_dir.join(format!(
         "{}_{}_{}.deb",
@@ -197,6 +199,31 @@ fn control_contents(config: &BuildConfig, stage: &Path, depends: Option<&str>) -
         }
     }
     Ok(format!("{}\n", lines.join("\n")))
+}
+
+fn write_conffiles(control_dir: &Path, stage: &Path, staged: &staging::StagedPaths) -> Result<()> {
+    let mut entries = BTreeSet::new();
+    for file in &staged.files {
+        if !matches!(file.role, FileRole::Config) {
+            continue;
+        }
+        let relative = file
+            .destination
+            .strip_prefix(stage)
+            .unwrap_or(&file.destination);
+        let unix = relative.to_string_lossy().replace('\\', "/");
+        let unix = unix.trim_start_matches('/');
+        if !unix.is_empty() {
+            entries.insert(format!("/{unix}"));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(());
+    }
+
+    let path = control_dir.join("conffiles");
+    let contents = format!("{}\n", entries.into_iter().collect::<Vec<_>>().join("\n"));
+    fs::write(&path, contents).with_context(|| format!("cannot write {}", path.display()))
 }
 
 fn elf_paths(staged: &staging::StagedPaths) -> Result<Vec<PathBuf>> {
