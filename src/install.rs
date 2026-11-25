@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::formats::Format;
@@ -146,4 +148,85 @@ pub(crate) fn resolve_destination(
 ) -> Result<PathBuf> {
     target.validate_destination(destination, id)?;
     Ok(PathBuf::from(destination))
+}
+
+pub(crate) fn validate_source(id: &str, source: &str) -> Result<()> {
+    if source.trim().is_empty() {
+        bail!("install file '{id}' has empty source");
+    }
+    Ok(())
+}
+
+pub(crate) fn detect_recursive(source: &Path, id: &str, recursive: bool) -> Result<bool> {
+    if source.is_dir() {
+        Ok(true)
+    } else if source.is_file() {
+        if recursive {
+            bail!("install file '{id}' sets recursive=true but source is a file");
+        }
+        Ok(false)
+    } else {
+        bail!(
+            "install file '{id}' source does not exist: {}",
+            source.display()
+        )
+    }
+}
+
+pub(crate) fn resolve_format_filter(
+    id: &str,
+    values: Option<&[String]>,
+    enabled: &[Format],
+    target: InstallTarget,
+) -> Result<Option<Vec<Format>>> {
+    let Some(values) = values else {
+        return Ok(None);
+    };
+
+    let mut resolved = Vec::new();
+    for value in values {
+        let value = value.trim();
+        if value.is_empty() {
+            bail!("install file '{id}' has an empty format entry");
+        }
+        let format = Format::from_str(value).map_err(|error| {
+            anyhow::anyhow!("install file '{id}' has unknown format '{value}': {error}")
+        })?;
+        if !enabled.contains(&format) {
+            bail!("install file '{id}' references disabled format '{value}'");
+        }
+        if !format.install_targets().contains(&target) {
+            bail!(
+                "install file '{id}' format '{value}' does not support [install.{}]",
+                target.key()
+            );
+        }
+        if !resolved.contains(&format) {
+            resolved.push(format);
+        }
+    }
+    Ok(Some(resolved))
+}
+
+pub(crate) fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<Vec<PathBuf>> {
+    fs::create_dir_all(destination)
+        .with_context(|| format!("cannot create directory: {}", destination.display()))?;
+    let mut copied = Vec::new();
+    for entry in
+        fs::read_dir(source).with_context(|| format!("cannot read {}", source.display()))?
+    {
+        let entry = entry?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            copied.extend(copy_dir_recursive(&path, &target)?);
+        } else if file_type.is_file() {
+            fs::copy(&path, &target).with_context(|| {
+                format!("cannot copy {} to {}", path.display(), target.display())
+            })?;
+            copied.push(target);
+        }
+    }
+    Ok(copied)
 }
