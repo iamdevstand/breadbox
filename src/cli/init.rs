@@ -14,11 +14,11 @@ use self::generate::render_launchers;
 
 #[derive(ClapArgs, Debug)]
 pub struct InitArgs {
-    #[arg(long, help = "Skip generating build.sh")]
-    pub no_sh: bool,
+    #[arg(long, help = "Generate build.sh")]
+    pub sh: bool,
 
-    #[arg(long, help = "Skip generating build.bat")]
-    pub no_bat: bool,
+    #[arg(long, help = "Generate build.bat")]
+    pub bat: bool,
 
     #[arg(
         long,
@@ -99,8 +99,8 @@ impl InitArgs {
             config_path,
             config_arg: paths.config_path.clone(),
             manifest_arg: paths.manifest_path.clone(),
-            generate_sh: !self.no_sh,
-            generate_bat: !self.no_bat,
+            generate_sh: self.sh,
+            generate_bat: self.bat,
             default_build: !self.no_default_build,
         };
 

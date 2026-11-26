@@ -62,7 +62,7 @@ pub enum Command {
     Doctor(DoctorArgs),
     #[command(about = "Print resolved project metadata and paths")]
     Info(InfoArgs),
-    #[command(about = "Create breadbox.toml and launcher scripts")]
+    #[command(about = "Create breadbox.toml")]
     Init(InitArgs),
 }
 
