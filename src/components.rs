@@ -1,6 +1,4 @@
-#[cfg(feature = "component-browser-registration")]
 pub(crate) mod browser_registration;
-#[cfg(feature = "component-license")]
 pub(crate) mod license;
 
 use std::path::Path;
@@ -16,9 +14,7 @@ use crate::linux::staging::StagedInstallFile;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ComponentsConfig {
-    #[cfg(feature = "component-browser-registration")]
     pub browser_registration: browser_registration::Config,
-    #[cfg(feature = "component-license")]
     pub license: license::Config,
 }
 
@@ -47,9 +43,7 @@ pub(crate) trait Component: Sync {
 }
 
 static COMPONENTS: &[&dyn Component] = &[
-    #[cfg(feature = "component-browser-registration")]
     &browser_registration::BrowserRegistration,
-    #[cfg(feature = "component-license")]
     &license::License,
 ];
 

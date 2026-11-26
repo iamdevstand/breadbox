@@ -137,7 +137,7 @@ fn preserve_temp(temp: TempDir, config: &BuildConfig) {
 
 fn check_dependencies(config: &BuildConfig) -> Result<()> {
     let dependencies = required_dependencies(&config.formats);
-    dependencies::require(&config.project_root, &dependencies, &config.invocation)
+    dependencies::require(&config.project_root, &dependencies)
 }
 
 fn cargo_build(config: &BuildConfig) -> Result<()> {

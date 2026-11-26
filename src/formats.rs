@@ -11,28 +11,18 @@ use crate::dependencies::{CARGO, Dependency};
 use crate::install::InstallTarget;
 use crate::pipeline::BuildContext;
 
-#[cfg(feature = "appimage")]
 mod appimage;
 pub mod config;
-#[cfg(feature = "deb")]
 pub(crate) mod deb;
-#[cfg(feature = "pkg")]
 pub(crate) mod pkg;
-#[cfg(feature = "raw")]
 mod raw;
-#[cfg(feature = "rpm")]
 pub(crate) mod rpm;
 
 static FORMATS: &[Format] = &[
-    #[cfg(feature = "appimage")]
     appimage::FORMAT,
-    #[cfg(feature = "deb")]
     deb::FORMAT,
-    #[cfg(feature = "pkg")]
     pkg::FORMAT,
-    #[cfg(feature = "raw")]
     raw::FORMAT,
-    #[cfg(feature = "rpm")]
     rpm::FORMAT,
 ];
 
@@ -174,8 +164,8 @@ impl ValueEnum for Format {
     }
 }
 
-pub(crate) fn enabled_formats() -> Vec<Format> {
-    FORMATS.to_vec()
+pub(crate) fn all_formats() -> &'static [Format] {
+    FORMATS
 }
 
 pub(crate) fn validate_manifest(manifest: &CargoManifest, formats: &[Format]) -> Result<()> {
@@ -190,7 +180,7 @@ pub(crate) fn validate_config(
     formats: &[Format],
     root: &Path,
 ) -> Result<()> {
-    config.formats.validate(&enabled_formats())?;
+    config.formats.validate(all_formats())?;
     for format in formats {
         format.validate_config(config, root)?;
     }
@@ -236,23 +226,7 @@ pub(crate) fn required_dependencies(formats: &[Format]) -> Vec<Dependency> {
 
 pub(crate) fn resolve_selected(formats: &[Format]) -> Result<Vec<Format>> {
     if formats.is_empty() {
-        let formats = host_supported_formats();
-        if formats.is_empty() {
-            let enabled = enabled_formats();
-            if enabled.is_empty() {
-                bail!("this breadbox binary was compiled without formats");
-            }
-            let names = enabled
-                .iter()
-                .map(|format| format.name())
-                .collect::<Vec<_>>()
-                .join(", ");
-            bail!(
-                "no enabled formats are supported on host '{}'; enabled formats: {names}",
-                std::env::consts::OS
-            );
-        }
-        return Ok(formats);
+        return Ok(host_supported_formats());
     }
 
     let formats = deduplicate(formats);

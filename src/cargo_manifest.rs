@@ -90,7 +90,7 @@ impl CargoManifest {
             .find(|package| package.manifest_path == manifest_path)
             .with_context(|| {
                 format!(
-                    "consumer package not found in cargo metadata: {}",
+                    "package not found in Cargo metadata: {}",
                     manifest_path.display()
                 )
             })?;
@@ -140,7 +140,7 @@ fn select_binary<'a>(
     }
 
     match binaries.as_slice() {
-        [] => bail!("no buildable binary target found in consumer manifest"),
+        [] => bail!("no buildable binary target found in Cargo.toml"),
         [target] => Ok(*target),
         targets => {
             let mut names = targets

@@ -122,6 +122,10 @@ pub fn error(error: &anyhow::Error) {
     anstream::eprintln!("{ERROR}error:{ERROR:#} {error:#}");
 }
 
+pub fn warning(message: &str) {
+    anstream::eprintln!("{WARN}warning:{WARN:#} {message}");
+}
+
 pub fn interrupted() {
     if io::stderr().is_terminal() {
         anstream::eprint!("\r\x1b[2K");

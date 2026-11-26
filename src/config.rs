@@ -1,6 +1,7 @@
+use std::cmp::Ordering;
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::components::ComponentsConfig;
@@ -14,6 +15,7 @@ use crate::project::ProjectSnapshot;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct BreadboxConfig {
+    pub breadbox_version: Option<String>,
     pub app_name: Option<String>,
     pub identifier: Option<String>,
     pub description_long: Option<String>,
@@ -39,6 +41,7 @@ impl BreadboxConfig {
         let config: Self = raw
             .try_into()
             .with_context(|| format!("cannot parse config: {}", path.display()))?;
+        config.check_version()?;
         config.install.validate()?;
         Ok(config)
     }
@@ -68,6 +71,27 @@ impl BreadboxConfig {
         require_value(self.categories.as_deref(), "categories")
     }
 
+    fn check_version(&self) -> Result<()> {
+        let configured = require_value(self.breadbox_version.as_deref(), "breadbox-version")?;
+        let installed = env!("CARGO_PKG_VERSION");
+        let configured_version = parse_version(configured)
+            .ok_or_else(|| anyhow!("invalid breadbox-version: {configured}"))?;
+        let installed_version = parse_version(installed)
+            .ok_or_else(|| anyhow!("invalid installed breadbox version: {installed}"))?;
+
+        match configured_version.cmp(&installed_version) {
+            Ordering::Less => crate::output::warning(&format!(
+                "config targets breadbox {configured}, but breadbox {installed} is installed"
+            )),
+            Ordering::Equal => {}
+            Ordering::Greater => bail!(
+                "config requires breadbox {configured} or newer, but breadbox {installed} is installed"
+            ),
+        }
+
+        Ok(())
+    }
+
     pub fn validate(&self, formats: &[Format], root: &Path) -> Result<()> {
         crate::components::validate(self, root, formats)?;
         crate::formats::validate_config(self, formats, root)
@@ -80,4 +104,16 @@ fn value(value: Option<&str>) -> Option<&str> {
 
 fn require_value<'a>(input: Option<&'a str>, label: &str) -> Result<&'a str> {
     value(input).ok_or_else(|| anyhow!("missing required config field: {label}"))
+}
+
+fn parse_version(input: &str) -> Option<(u64, u64, u64)> {
+    let core = input.split(['-', '+']).next().unwrap_or(input);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
 }

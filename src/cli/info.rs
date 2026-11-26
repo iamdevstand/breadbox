@@ -83,7 +83,7 @@ fn display_list<T: AsRef<str>>(values: &[T]) -> String {
 }
 
 fn display_formats() -> String {
-    let mut names = crate::formats::enabled_formats()
+    let mut names = crate::formats::all_formats()
         .iter()
         .map(|format| format.name())
         .collect::<Vec<_>>();

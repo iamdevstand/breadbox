@@ -64,8 +64,7 @@ pub struct ResolvedInstall {
 
 impl ResolvedInstall {
     pub fn resolve(config: &InstallConfig, formats: &[Format], root: &Path) -> Result<Self> {
-        let enabled = crate::formats::enabled_formats();
-        config.validate_targets(&enabled)?;
+        config.validate_targets()?;
         let mut resolved = Self::default();
         for target in crate::formats::install_targets(formats) {
             match target.key() {
@@ -73,9 +72,8 @@ impl ResolvedInstall {
                     let Some(files) = config.linux.as_ref() else {
                         continue;
                     };
-                    resolved.linux = crate::linux::install::resolve_files(
-                        root, target, files, formats, &enabled,
-                    )?;
+                    resolved.linux =
+                        crate::linux::install::resolve_files(root, target, files, formats)?;
                 }
                 other => bail!("install target '{other}' has no resolver"),
             }
@@ -100,26 +98,17 @@ impl ResolvedInstall {
 impl InstallConfig {
     pub fn validate(&self) -> Result<()> {
         if let Some(files) = &self.linux {
-            files.validate(&crate::formats::enabled_formats())?;
+            files.validate()?;
         }
         Ok(())
     }
 
-    fn validate_targets(&self, formats: &[Format]) -> Result<()> {
-        let known = formats
+    fn validate_targets(&self) -> Result<()> {
+        let known = crate::formats::all_formats()
             .iter()
             .flat_map(|format| format.install_targets())
             .map(|target| target.key())
             .collect::<BTreeSet<_>>();
-        if self.linux.is_some()
-            && !formats.iter().any(|format| {
-                format
-                    .install_targets()
-                    .contains(&crate::linux::install::TARGET)
-            })
-        {
-            bail!("unknown [install.linux] target");
-        }
         for target in self.targets.keys() {
             if !known.contains(target.as_str()) {
                 bail!("unknown [install.{target}] target");
@@ -176,7 +165,6 @@ pub(crate) fn detect_recursive(source: &Path, id: &str, recursive: bool) -> Resu
 pub(crate) fn resolve_format_filter(
     id: &str,
     values: Option<&[String]>,
-    enabled: &[Format],
     target: InstallTarget,
 ) -> Result<Option<Vec<Format>>> {
     let Some(values) = values else {
@@ -192,9 +180,6 @@ pub(crate) fn resolve_format_filter(
         let format = Format::from_str(value).map_err(|error| {
             anyhow::anyhow!("install file '{id}' has unknown format '{value}': {error}")
         })?;
-        if !enabled.contains(&format) {
-            bail!("install file '{id}' references disabled format '{value}'");
-        }
         if !format.install_targets().contains(&target) {
             bail!(
                 "install file '{id}' format '{value}' does not support [install.{}]",

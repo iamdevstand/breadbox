@@ -170,14 +170,14 @@ fn format_missing(missing: &[MissingDependency]) -> String {
         .join("\n")
 }
 
-pub fn require(root: &Path, dependencies: &[Dependency], invocation: &str) -> Result<()> {
+pub fn require(root: &Path, dependencies: &[Dependency]) -> Result<()> {
     let missing = missing(root, dependencies);
     if missing.is_empty() {
         return Ok(());
     }
 
     bail!(
-        "missing host dependencies:\n{}\nrun `{invocation} doctor` to check host dependencies",
+        "missing host dependencies:\n{}\nrun `breadbox doctor` to check host dependencies",
         format_missing(&missing)
     )
 }

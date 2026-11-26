@@ -6,7 +6,7 @@ mod init;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::{Args as ClapArgs, CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{Args as ClapArgs, Parser, Subcommand};
 
 use crate::formats::Format;
 
@@ -19,7 +19,7 @@ pub struct PathArgs {
         long = "project-root",
         value_name = "PATH",
         global = true,
-        help = "Consumer project root (default: current directory)"
+        help = "Project root (default: current directory)"
     )]
     pub project_root: Option<PathBuf>,
 
@@ -27,7 +27,7 @@ pub struct PathArgs {
         long = "manifest-path",
         value_name = "PATH",
         global = true,
-        help = "Consumer Cargo.toml (default: <project-root>/Cargo.toml)"
+        help = "Cargo manifest (default: Cargo.toml in the project root)"
     )]
     pub manifest_path: Option<PathBuf>,
 
@@ -35,7 +35,7 @@ pub struct PathArgs {
         long = "config",
         value_name = "PATH",
         global = true,
-        help = "Breadbox config (optional; default: <project-root>/breadbox.toml)"
+        help = "Breadbox config (optional; default: breadbox.toml in the project root)"
     )]
     pub config_path: Option<PathBuf>,
 }
@@ -56,13 +56,13 @@ pub(crate) struct FormatArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    #[command(about = "Build a consumer project")]
+    #[command(about = "Build the project")]
     Build(BuildArgs),
     #[command(about = "Check host dependencies for selected formats")]
     Doctor(DoctorArgs),
     #[command(about = "Print resolved project metadata and paths")]
     Info(InfoArgs),
-    #[command(about = "Create breadbox config and wrapper shims")]
+    #[command(about = "Create breadbox.toml and launcher scripts")]
     Init(InitArgs),
 }
 
@@ -80,28 +80,8 @@ pub struct Args {
     pub command: Command,
 }
 
-pub(crate) fn invocation() -> String {
-    std::env::var("BREADBOX_INVOCATION")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| {
-            std::env::args_os()
-                .next()
-                .map(|arg| {
-                    std::path::Path::new(&arg)
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| arg.to_string_lossy().into_owned())
-                })
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| "breadbox".to_string())
-        })
-}
-
 pub fn run() -> Result<()> {
-    let matches = Args::command().bin_name(invocation()).get_matches();
-    let args = Args::from_arg_matches(&matches)?;
+    let args = Args::parse();
     match &args.command {
         Command::Build(build) => build.run(&args.paths),
         Command::Doctor(doctor) => doctor.run(&args.paths),

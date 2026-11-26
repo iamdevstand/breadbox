@@ -14,8 +14,7 @@ mod output;
 mod pipeline;
 mod project;
 
-/// The entry point that's used to invoke breadbox from a bin
-pub fn start() {
+fn main() {
     if let Err(error) = cli::run() {
         output::error(&error);
         std::process::exit(1);

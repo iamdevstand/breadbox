@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
-use crate::cli::{PathArgs, invocation};
+use crate::cli::PathArgs;
 use crate::config::BreadboxConfig;
 use crate::dependencies;
 use crate::formats::Format;
@@ -15,7 +15,6 @@ use crate::project::{ProjectSnapshot, ResolvedPaths};
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
     pub project_root: PathBuf,
-    pub invocation: String,
     pub manifest_path: PathBuf,
     pub out_dir: PathBuf,
     pub target_dir: PathBuf,
@@ -39,15 +38,10 @@ impl BuildConfig {
         locked: bool,
         keep_temp: bool,
     ) -> Result<Self> {
-        let invocation = invocation();
         let resolved_paths = ResolvedPaths::resolve(paths)?;
         let formats = crate::formats::resolve_selected(formats)?;
 
-        dependencies::require(
-            &resolved_paths.project_root,
-            &[dependencies::CARGO],
-            &invocation,
-        )?;
+        dependencies::require(&resolved_paths.project_root, &[dependencies::CARGO])?;
         let snapshot = ProjectSnapshot::resolve(paths, &profile, out_dir)?;
         crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let breadbox = snapshot.breadbox_config()?;
@@ -57,7 +51,6 @@ impl BuildConfig {
 
         Ok(Self {
             project_root: resolved_paths.project_root,
-            invocation,
             manifest_path: resolved_paths.manifest_path,
             out_dir: snapshot.out_dir,
             target_dir: snapshot.manifest.target_directory.clone(),

@@ -43,13 +43,15 @@ impl ResolvedPaths {
                 .unwrap_or(Path::new("Cargo.toml")),
         )
         .canonicalize()
-        .with_context(|| "cannot resolve consumer manifest")?;
+        .with_context(|| "cannot resolve Cargo manifest")?;
 
         let config_path = match paths.config_path.as_deref() {
             Some(path) => Some(
                 resolve_path(&project_root, path)
                     .canonicalize()
-                    .with_context(|| "cannot resolve breadbox config")?,
+                    .with_context(|| {
+                        format!("cannot resolve breadbox config: {}", path.display())
+                    })?,
             ),
             None => {
                 let default = project_root.join("breadbox.toml");

@@ -3,68 +3,48 @@ mod generate;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::Args as ClapArgs;
 
 use super::PathArgs;
 use crate::output;
 use crate::project::{resolve_path, resolve_project_root};
 
-use self::generate::{discover_breadbox_dir, discover_features, manifest_from_dir, render_shims};
+use self::generate::render_launchers;
 
 #[derive(ClapArgs, Debug)]
 pub struct InitArgs {
-    #[arg(
-        long,
-        value_name = "PATH",
-        help = "Breadbox directory relative to the project root"
-    )]
-    pub breadbox_dir: Option<String>,
-
-    #[arg(
-        long,
-        value_name = "NAME",
-        default_value = "release",
-        help = "Cargo profile used by generated shims to run breadbox",
-        long_help = "Cargo profile used by generated shims to run breadbox. \
-release takes longer to compile once but produces a smaller, faster CLI and is the default \
-for normal use. dev compiles faster with debug info and is best when changing breadbox itself. \
-This does not change the app profile used by breadbox build/info."
-    )]
-    pub shim_profile: String,
-
-    #[arg(
-        long,
-        value_name = "FEATURES",
-        value_delimiter = ',',
-        num_args = 1..,
-        help = "Breadbox features for generated shims. Supplying features disables default features"
-    )]
-    pub features: Vec<String>,
-
     #[arg(long, help = "Skip generating build.sh")]
     pub no_sh: bool,
 
     #[arg(long, help = "Skip generating build.bat")]
     pub no_bat: bool,
 
-    #[arg(long, help = "Require explicit arguments when calling a shim")]
+    #[arg(
+        long,
+        help = "Skip the default build when a launcher script runs without arguments"
+    )]
     pub no_default_build: bool,
 
-    #[arg(long, help = "Overwrite existing breadbox.toml with an empty config")]
+    #[arg(
+        long,
+        help = "Overwrite existing breadbox.toml with a versioned config"
+    )]
     pub force_config: bool,
 
-    #[arg(long, help = "Overwrite existing generated shims")]
-    pub force_shims: bool,
+    #[arg(
+        long = "force-launchers",
+        help = "Overwrite generated launcher scripts"
+    )]
+    pub force_launchers: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct InitContext {
     pub(crate) project_root: PathBuf,
     pub(crate) config_path: PathBuf,
-    pub(crate) breadbox_manifest: String,
-    pub(crate) shim_profile: String,
-    pub(crate) features: Vec<String>,
+    pub(crate) config_arg: Option<PathBuf>,
+    pub(crate) manifest_arg: Option<PathBuf>,
     pub(crate) generate_sh: bool,
     pub(crate) generate_bat: bool,
     pub(crate) default_build: bool,
@@ -73,8 +53,8 @@ pub(crate) struct InitContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GeneratedKind {
     Config,
-    ExecutableShim,
-    BatchShim,
+    ShellLauncher,
+    BatchLauncher,
 }
 
 impl GeneratedKind {
@@ -113,37 +93,12 @@ impl InitArgs {
                 .as_deref()
                 .unwrap_or(Path::new("breadbox.toml")),
         );
-        let breadbox_dir = optional_value(self.breadbox_dir.as_deref())
-            .unwrap_or_else(|| discover_breadbox_dir(&project_root));
-        let breadbox_manifest = manifest_from_dir(&breadbox_dir);
-        let manifest_path = resolve_path(&project_root, Path::new(&breadbox_manifest));
-        if !manifest_path.is_file() {
-            bail!("breadbox Cargo.toml not found: {}", manifest_path.display());
-        }
-
-        let features = self
-            .features
-            .iter()
-            .filter_map(|feature| optional_value(Some(feature)))
-            .collect::<Vec<_>>();
-        if !features.is_empty() {
-            let available = discover_features(&project_root, &breadbox_manifest)?;
-            let unknown = features
-                .iter()
-                .filter(|feature| !available.contains(feature))
-                .cloned()
-                .collect::<Vec<_>>();
-            if !unknown.is_empty() {
-                bail!("unknown breadbox features: {}", unknown.join(", "));
-            }
-        }
 
         let context = InitContext {
             project_root,
             config_path,
-            breadbox_manifest,
-            shim_profile: self.shim_profile.clone(),
-            features,
+            config_arg: paths.config_path.clone(),
+            manifest_arg: paths.manifest_path.clone(),
             generate_sh: !self.no_sh,
             generate_bat: !self.no_bat,
             default_build: !self.no_default_build,
@@ -156,27 +111,28 @@ impl InitArgs {
         files.push(
             GeneratedKind::Config,
             context.config_path.clone(),
-            String::new(),
+            format!("breadbox-version = \"{}\"\n", env!("CARGO_PKG_VERSION")),
         );
-        render_shims(&context, &mut files)?;
+        render_launchers(&context, &mut files);
 
-        write_files(files, self.force_config, self.force_shims)
+        write_files(files, self.force_config, self.force_launchers)?;
+        output::field(
+            "next",
+            format!(
+                "fill in required fields in {} before building",
+                context.config_path.display()
+            ),
+        );
+        Ok(())
     }
 }
 
-fn optional_value(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-}
-
-fn write_files(files: GeneratedFiles, force_config: bool, force_shims: bool) -> Result<()> {
+fn write_files(files: GeneratedFiles, force_config: bool, force_launchers: bool) -> Result<()> {
     for file in files.0 {
         let force = if file.kind.is_config() {
             force_config
         } else {
-            force_shims
+            force_launchers
         };
         if file.path.exists() && !force {
             output::field("skipped", file.path.display());
@@ -190,7 +146,7 @@ fn write_files(files: GeneratedFiles, force_config: bool, force_shims: bool) -> 
         fs::write(&file.path, file.contents)
             .with_context(|| format!("cannot write file: {}", file.path.display()))?;
         output::field("created", file.path.display());
-        if file.kind == GeneratedKind::ExecutableShim {
+        if file.kind == GeneratedKind::ShellLauncher {
             set_executable(&file.path)?;
         }
     }

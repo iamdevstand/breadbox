@@ -59,7 +59,7 @@ pub struct ResolvedInstallFile {
 }
 
 impl InstallFiles {
-    pub fn validate(&self, enabled: &[Format]) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         for (id, file) in &self.files {
             validate_source(id, &file.source)?;
             TARGET.validate_base(file.base.as_deref(), id)?;
@@ -68,7 +68,7 @@ impl InstallFiles {
             if mode.is_some() && file.recursive {
                 bail!("install file '{id}' cannot set mode when recursive");
             }
-            resolve_format_filter(id, file.formats.as_deref(), enabled, TARGET)?;
+            resolve_format_filter(id, file.formats.as_deref(), TARGET)?;
         }
         Ok(())
     }
@@ -79,11 +79,10 @@ pub fn resolve_files(
     target: InstallTarget,
     files: &InstallFiles,
     selected: &[Format],
-    enabled: &[Format],
 ) -> Result<Vec<ResolvedInstallFile>> {
     let mut resolved = Vec::new();
     for (id, file) in &files.files {
-        let format_filter = resolve_format_filter(id, file.formats.as_deref(), enabled, target)?;
+        let format_filter = resolve_format_filter(id, file.formats.as_deref(), target)?;
         if let Some(formats) = &format_filter
             && !formats.iter().any(|format| selected.contains(format))
         {
@@ -141,7 +140,7 @@ pub fn copy_install_file(destination: &Path, file: &ResolvedInstallFile) -> Resu
 fn validate_base(base: Option<&str>, id: &str) -> Result<()> {
     if !base.is_none_or(|value| value.trim() == "app") {
         bail!(
-            "install file '{id}' sets base='{}' but non-app bases are only supported for [install.windows.files]",
+            "install file '{id}' sets base='{}' but [install.linux.files] only supports base='app'",
             base.unwrap_or_default()
         );
     }
