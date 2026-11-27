@@ -4,6 +4,10 @@ A Rust build system for desktop applications.
 
 > Early release: breadbox is at `0.0.1` while the CLI and config format are still changing. Expect breaking changes while it is `0.0.x`.
 
+## Documentation
+
+The [Breadbox Manual](https://breadbox.iamdevstand.com/) covers the CLI, config format and supported formats.
+
 ## Install
 
 ```sh

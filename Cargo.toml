@@ -7,6 +7,7 @@ authors = ["Devstand"]
 description = "Rust build system for desktop applications"
 license = "MIT"
 repository = "https://github.com/iamdevstand/breadbox"
+documentation = "https://breadbox.iamdevstand.com/"
 readme = "README.md"
 categories = ["development-tools", "command-line-utilities"]
 keywords = ["packaging", "desktop", "linux", "deb", "rpm"]
