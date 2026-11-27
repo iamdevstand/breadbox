@@ -13,6 +13,7 @@ use crate::formats::Format;
 use crate::linux;
 use crate::linux::install;
 use crate::linux::staging;
+use crate::output;
 use crate::pipeline::{self, BuildContext};
 
 const WGET: Dependency = Dependency::tool_with_message("wget", "Install wget");
@@ -93,21 +94,7 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
     fs::copy(&hicolor_icon, &top_icon)
         .with_context(|| format!("cannot stage icon to {}", top_icon.display()))?;
 
-    let linuxdeploy = context.temp.join(format!("linuxdeploy-{arch}.AppImage"));
-    let url = format!(
-        "https://github.com/linuxdeploy/linuxdeploy/releases/download/{LINUXDEPLOY_RELEASE}/linuxdeploy-{arch}.AppImage"
-    );
-    let mut download = Command::new("wget");
-    download
-        .arg("-q")
-        .arg("-O")
-        .arg(&linuxdeploy)
-        .arg(&url)
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
-    pipeline::execute(&mut download)?;
-    verify_sha256(&linuxdeploy, linuxdeploy_digest(arch))?;
-    set_executable(&linuxdeploy)?;
+    let linuxdeploy = ensure_linuxdeploy(context, arch)?;
 
     let destination = config.out_dir.join(artifact_name(config));
     if let Some(parent) = destination.parent() {
@@ -146,6 +133,115 @@ fn artifact_name(config: &BuildConfig) -> String {
         config.manifest.version,
         appimage_arch(config.arch)
     )
+}
+
+fn ensure_linuxdeploy(context: &BuildContext, arch: &str) -> Result<PathBuf> {
+    let digest = linuxdeploy_digest(arch);
+    if digest.is_empty() {
+        bail!("no linuxdeploy checksum for architecture {arch}");
+    }
+
+    let cache_path = linuxdeploy_cache_path(arch);
+    if let Some(path) = &cache_path
+        && path.is_file()
+        && verify_sha256(path, digest).is_ok()
+    {
+        output::note(&format!("using cached linuxdeploy {arch}"));
+        return cached_executable(context, path, arch);
+    }
+
+    if cache_path.as_ref().is_some_and(|path| path.is_file()) {
+        output::note(&format!(
+            "cached linuxdeploy {arch} failed checksum, downloading again"
+        ));
+    } else {
+        output::note(&format!("downloading linuxdeploy {arch}"));
+    }
+
+    let staged = context.temp.join(format!("linuxdeploy-{arch}.AppImage"));
+    let url = format!(
+        "https://github.com/linuxdeploy/linuxdeploy/releases/download/{LINUXDEPLOY_RELEASE}/linuxdeploy-{arch}.AppImage"
+    );
+    let mut download = Command::new("wget");
+    download
+        .arg("--progress=dot:giga")
+        .arg("--timeout=30")
+        .arg("--tries=5")
+        .arg("-O")
+        .arg(&staged)
+        .arg(&url)
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    pipeline::execute(&mut download)?;
+    verify_sha256(&staged, digest)?;
+    set_executable(&staged)?;
+
+    if let Some(path) = &cache_path {
+        match cache_linuxdeploy(&staged, path) {
+            Ok(()) => return Ok(path.clone()),
+            Err(error) => output::warning(&format!("cannot cache linuxdeploy: {error}")),
+        }
+    }
+    Ok(staged)
+}
+
+fn cached_executable(context: &BuildContext, cache_path: &Path, arch: &str) -> Result<PathBuf> {
+    if set_executable(cache_path).is_ok() {
+        return Ok(cache_path.to_path_buf());
+    }
+
+    output::note(&format!(
+        "cannot make cached linuxdeploy {arch} executable, using a temporary copy"
+    ));
+    let staged = context
+        .temp
+        .join(format!("linuxdeploy-{arch}-cached.AppImage"));
+    fs::copy(cache_path, &staged)
+        .with_context(|| format!("cannot copy cached linuxdeploy to {}", staged.display()))?;
+    set_executable(&staged)?;
+    Ok(staged)
+}
+
+fn linuxdeploy_cache_path(arch: &str) -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|value| !value.is_empty() && Path::new(value.as_os_str()).is_absolute())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty() && Path::new(value.as_os_str()).is_absolute())
+                .map(|home| PathBuf::from(home).join(".cache"))
+        })?;
+    Some(
+        base.join("breadbox")
+            .join("linuxdeploy")
+            .join(format!("{LINUXDEPLOY_RELEASE}-{arch}"))
+            .join(format!("linuxdeploy-{arch}.AppImage")),
+    )
+}
+
+fn cache_linuxdeploy(source: &Path, destination: &Path) -> Result<()> {
+    let parent = destination
+        .parent()
+        .context("linuxdeploy cache path has no parent")?;
+    fs::create_dir_all(parent)?;
+
+    let mut name = destination
+        .file_name()
+        .context("linuxdeploy cache path has no file name")?
+        .to_os_string();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temporary = parent.join(name);
+
+    let result = (|| {
+        fs::copy(source, &temporary)?;
+        set_executable(&temporary)?;
+        fs::rename(&temporary, destination)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 fn desktop_icon_value(desktop: &str) -> Result<&str> {

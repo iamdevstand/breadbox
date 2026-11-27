@@ -239,6 +239,11 @@ pub(crate) fn error_field(label: &str, value: impl Display) {
     anstream::eprintln!("  {MUTED}{label:<7}{MUTED:#}  {value}");
 }
 
+pub(crate) fn note(message: &str) {
+    anstream::println!("{MUTED}  {message}{MUTED:#}");
+    let _ = anstream::stdout().flush();
+}
+
 pub(crate) fn dependency_header() {
     anstream::println!("\n{HEADER}breadbox dependency check{HEADER:#}");
 }
