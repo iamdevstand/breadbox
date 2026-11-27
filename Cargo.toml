@@ -28,9 +28,6 @@ clap = { version = "4", default-features = false, features = [
 ] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 
-[profile.dev]
-debug = 0
-
 [profile.release]
 opt-level = "s"
 panic = "abort"
