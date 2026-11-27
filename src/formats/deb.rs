@@ -300,7 +300,7 @@ fn resolve_depends(root: &Path, binaries: &[PathBuf], extra: &[&str]) -> Result<
             output::tool_line(line);
         }
     }
-    let value = depends.context("dpkg-shlibdeps did not report shlibs:Depends")?;
+    let value = depends.unwrap_or_default();
     Ok(join_dependencies(&[&value], extra))
 }
 
