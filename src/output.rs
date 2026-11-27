@@ -88,10 +88,6 @@ pub fn section(label: &str) {
     anstream::println!("\n{STEP}=> {label}{STEP:#}");
 }
 
-pub fn temp(path: &Path) {
-    field("temp", path.display());
-}
-
 pub fn temp_kept(path: &Path) {
     field("temp", format!("kept {}", path.display()));
 }

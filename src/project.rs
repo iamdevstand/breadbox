@@ -15,12 +15,11 @@ pub(crate) struct ResolvedPaths {
 }
 
 pub(crate) fn resolve_project_root(paths: &PathArgs) -> Result<PathBuf> {
-    paths
+    let root = paths
         .project_root
         .clone()
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()))
-        .canonicalize()
-        .with_context(|| "cannot resolve project root")
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
+    canonicalize_path(&root).with_context(|| "cannot resolve project root")
 }
 
 pub(crate) fn resolve_path(root: &Path, path: &Path) -> PathBuf {
@@ -31,34 +30,61 @@ pub(crate) fn resolve_path(root: &Path, path: &Path) -> PathBuf {
     }
 }
 
+fn canonicalize_path(path: &Path) -> Result<PathBuf> {
+    Ok(strip_windows_verbatim_prefix(path.canonicalize()?))
+}
+
+#[cfg(windows)]
+fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let mut components = path.components();
+    let Some(std::path::Component::Prefix(prefix)) = components.next() else {
+        return path;
+    };
+
+    let prefix_text = prefix.as_os_str().to_string_lossy();
+    let mut stripped = PathBuf::new();
+    if let Some(rest) = prefix_text.strip_prefix(r"\\?\UNC\") {
+        stripped.push(format!(r"\\{rest}"));
+    } else if let Some(rest) = prefix_text.strip_prefix(r"\\?\") {
+        stripped.push(rest);
+    } else {
+        stripped.push(prefix.as_os_str());
+    }
+    for component in components {
+        stripped.push(component.as_os_str());
+    }
+    stripped
+}
+
+#[cfg(not(windows))]
+fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    path
+}
+
 impl ResolvedPaths {
     pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
         let project_root = resolve_project_root(paths)?;
 
-        let manifest_path = resolve_path(
+        let manifest_path = canonicalize_path(&resolve_path(
             &project_root,
             paths
                 .manifest_path
                 .as_deref()
                 .unwrap_or(Path::new("Cargo.toml")),
-        )
-        .canonicalize()
+        ))
         .with_context(|| "cannot resolve Cargo manifest")?;
 
         let config_path = match paths.config_path.as_deref() {
             Some(path) => Some(
-                resolve_path(&project_root, path)
-                    .canonicalize()
-                    .with_context(|| {
-                        format!("cannot resolve breadbox config: {}", path.display())
-                    })?,
+                canonicalize_path(&resolve_path(&project_root, path)).with_context(|| {
+                    format!("cannot resolve breadbox config: {}", path.display())
+                })?,
             ),
             None => {
                 let default = project_root.join("breadbox.toml");
                 if default.is_file() {
                     Some(
-                        default
-                            .canonicalize()
+                        canonicalize_path(&default)
                             .with_context(|| "cannot resolve breadbox config")?,
                     )
                 } else {

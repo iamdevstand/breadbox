@@ -77,7 +77,6 @@ pub fn run(config: &BuildConfig) -> Result<()> {
 
     let temp = TempDir::new()?;
     let temp_path = temp.path().to_path_buf();
-    output::temp(&temp_path);
 
     if let Err(error) = components::prepare(config, &temp_path) {
         preserve_temp(temp, config);
