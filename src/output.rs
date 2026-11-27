@@ -106,6 +106,16 @@ pub(crate) fn build_summary(report: &BuildReport, outcome: BuildOutcome, config:
         print_table("Setup", SETUP_COLUMNS, &rows);
     }
 
+    if let Some(row) = report.test() {
+        let test_columns = if row.has_detail() {
+            STATUS_DURATION_DETAILS_COLUMNS
+        } else {
+            STATUS_DURATION_COLUMNS
+        };
+        let test_rows = [TableRow::new(row, test_columns, &config.project_root)];
+        print_table("Tests", test_columns, &test_rows);
+    }
+
     let binary_columns = if report.binary().has_detail() {
         STATUS_DURATION_DETAILS_COLUMNS
     } else {
@@ -225,6 +235,7 @@ pub(crate) fn config_summary(config: &BuildConfig, mode: ConfigSummaryMode) {
     field("version", &config.manifest.version);
     field("profile", &config.profile);
     field("locked", if config.locked { "yes" } else { "no" });
+    field("tests", config.test_mode);
 }
 
 pub(crate) fn info_header() {
@@ -262,6 +273,7 @@ pub(crate) fn dependency_missing(dependency: &MissingDependency) {
 
 pub(crate) fn step_start(step: StepRef<'_>) {
     let message = match step {
+        StepRef::Test => "running tests".to_string(),
         StepRef::Binary => "building binary".to_string(),
         StepRef::Format(name) => format!("packaging {name}"),
     };

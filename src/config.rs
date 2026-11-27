@@ -11,6 +11,7 @@ use crate::install::InstallConfig;
 use crate::interpolation::expand;
 use crate::linux::config::LinuxConfig;
 use crate::project::ProjectSnapshot;
+use crate::test_gate::TestConfig;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -24,6 +25,7 @@ pub struct BreadboxConfig {
     pub linux: LinuxConfig,
     pub install: InstallConfig,
     pub formats: FormatsConfig,
+    pub tests: Option<TestConfig>,
 }
 
 impl BreadboxConfig {

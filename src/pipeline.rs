@@ -13,6 +13,7 @@ use crate::dependencies;
 use crate::formats::{Format, required_dependencies};
 use crate::output;
 use crate::report::{BuildOutcome, BuildReport, StepRef};
+use crate::test_gate::TestMode;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -71,17 +72,24 @@ enum TempDisposition {
 }
 
 pub fn run(config: &BuildConfig) -> Result<()> {
-    let mut report = BuildReport::new(config.formats.iter().map(|format| format.name()));
+    let mut report = BuildReport::new(
+        config.formats.iter().map(|format| format.name()),
+        config.tests_enabled(),
+    );
     let result = run_steps(config, &mut report);
     if !cancel::requested()
         && let Err(error) = &result
     {
-        if report.has_failure() {
-            let reason = if report.is_binary_failed() {
-                "binary failed"
-            } else {
-                "format failed"
-            };
+        let reason = if config.test_mode == TestMode::Block && report.is_test_failed() {
+            Some("test failed")
+        } else if report.is_binary_failed() {
+            Some("binary failed")
+        } else if report.has_format_failure() {
+            Some("format failed")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
             report.mark_unattempted(reason);
         } else {
             report.fail_setup(short_error(error));
@@ -103,6 +111,21 @@ pub fn run(config: &BuildConfig) -> Result<()> {
 fn run_steps(config: &BuildConfig, report: &mut BuildReport) -> Result<()> {
     cancel::abort_if_requested()?;
     check_dependencies(config)?;
+    if config.tests_enabled() {
+        let result = step(report, StepRef::Test, || cargo_test(config));
+        match result {
+            Ok(()) => {}
+            Err(error) if cancel::requested() => return Err(error),
+            Err(error) => match config.test_mode {
+                TestMode::Warn => output::warning(&format!(
+                    "tests failed, continuing: {}",
+                    short_error(&error)
+                )),
+                TestMode::Block => return Err(error),
+                TestMode::Off => unreachable!(),
+            },
+        }
+    }
     step(report, StepRef::Binary, || cargo_build(config))?;
 
     fs::create_dir_all(&config.out_dir).with_context(|| {
@@ -211,9 +234,9 @@ fn check_dependencies(config: &BuildConfig) -> Result<()> {
     dependencies::require(&config.project_root, &dependencies)
 }
 
-fn cargo_build(config: &BuildConfig) -> Result<()> {
+fn cargo_command(config: &BuildConfig, subcommand: &str) -> Command {
     let mut command = Command::new("cargo");
-    command.arg("build");
+    command.arg(subcommand);
     if config.profile == "release" {
         command.arg("--release");
     } else {
@@ -228,7 +251,15 @@ fn cargo_build(config: &BuildConfig) -> Result<()> {
         .arg("--target-dir")
         .arg(config.target_dir())
         .current_dir(&config.project_root);
-    execute(&mut command)
+    command
+}
+
+fn cargo_build(config: &BuildConfig) -> Result<()> {
+    execute(&mut cargo_command(config, "build")).with_context(|| "cargo build failed")
+}
+
+fn cargo_test(config: &BuildConfig) -> Result<()> {
+    execute(&mut cargo_command(config, "test")).with_context(|| "cargo test failed")
 }
 
 pub(crate) fn execute(command: &mut Command) -> Result<()> {

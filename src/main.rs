@@ -14,6 +14,7 @@ mod output;
 mod pipeline;
 mod project;
 mod report;
+mod test_gate;
 
 fn main() {
     if let Err(error) = cli::run() {

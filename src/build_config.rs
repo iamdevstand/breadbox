@@ -11,6 +11,7 @@ use crate::formats::Format;
 use crate::install::ResolvedInstall;
 use crate::output;
 use crate::project::{ProjectSnapshot, ResolvedPaths};
+use crate::test_gate::TestMode;
 
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
@@ -27,6 +28,7 @@ pub struct BuildConfig {
     pub profile: String,
     pub locked: bool,
     pub keep_temp: bool,
+    pub test_mode: TestMode,
 }
 
 impl BuildConfig {
@@ -37,6 +39,7 @@ impl BuildConfig {
         profile: String,
         locked: bool,
         keep_temp: bool,
+        test_mode: Option<TestMode>,
     ) -> Result<Self> {
         let resolved_paths = ResolvedPaths::resolve(paths)?;
         let formats = crate::formats::resolve_selected(formats)?;
@@ -45,6 +48,13 @@ impl BuildConfig {
         let snapshot = ProjectSnapshot::resolve(paths, &profile, out_dir)?;
         crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let breadbox = snapshot.breadbox_config()?;
+        let test_mode = test_mode.unwrap_or_else(|| {
+            breadbox
+                .tests
+                .as_ref()
+                .map(|tests| tests.mode)
+                .unwrap_or(TestMode::Off)
+        });
         let install =
             ResolvedInstall::resolve(&breadbox.install, &formats, &resolved_paths.project_root)?;
         breadbox.validate(&formats, &resolved_paths.project_root)?;
@@ -63,11 +73,16 @@ impl BuildConfig {
             profile,
             locked,
             keep_temp,
+            test_mode,
         })
     }
 
     pub fn app_name(&self) -> &str {
         self.breadbox.app_name(&self.manifest.package_name)
+    }
+
+    pub fn tests_enabled(&self) -> bool {
+        self.test_mode.enabled()
     }
 
     pub fn target_dir(&self) -> &Path {

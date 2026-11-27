@@ -5,6 +5,7 @@ use clap::Args as ClapArgs;
 
 use super::{FormatArgs, PathArgs};
 use crate::output::ConfigSummaryMode;
+use crate::test_gate::TestMode;
 use crate::{build_config::BuildConfig, cancel, pipeline};
 
 #[derive(ClapArgs, Debug, Clone)]
@@ -30,6 +31,14 @@ pub struct BuildArgs {
     pub keep_temp: bool,
 
     #[arg(
+        long = "tests",
+        value_name = "MODE",
+        value_enum,
+        help = "Override the configured cargo test gate"
+    )]
+    pub tests: Option<TestMode>,
+
+    #[arg(
         long = "dry-run",
         help = "Print resolved configuration without building"
     )]
@@ -49,6 +58,7 @@ impl BuildArgs {
             self.profile.clone(),
             self.locked(),
             self.keep_temp,
+            self.tests,
         )?;
         let mode = if self.dry_run {
             ConfigSummaryMode::DryRun
