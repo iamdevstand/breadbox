@@ -14,6 +14,23 @@ pub(crate) struct ResolvedPaths {
     pub(crate) config_path: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ConfigPaths {
+    pub(crate) project_root: PathBuf,
+    pub(crate) config_path: Option<PathBuf>,
+}
+
+impl ConfigPaths {
+    pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
+        let project_root = resolve_project_root(paths)?;
+        let config_path = resolve_config_path(&project_root, paths)?;
+        Ok(Self {
+            project_root,
+            config_path,
+        })
+    }
+}
+
 pub(crate) fn resolve_project_root(paths: &PathArgs) -> Result<PathBuf> {
     let root = paths
         .project_root
@@ -27,6 +44,26 @@ pub(crate) fn resolve_path(root: &Path, path: &Path) -> PathBuf {
         path.to_path_buf()
     } else {
         root.join(path)
+    }
+}
+
+fn resolve_config_path(project_root: &Path, paths: &PathArgs) -> Result<Option<PathBuf>> {
+    match paths.config_path.as_deref() {
+        Some(path) => Ok(Some(
+            canonicalize_path(&resolve_path(project_root, path))
+                .with_context(|| format!("cannot resolve breadbox config: {}", path.display()))?,
+        )),
+        None => {
+            let default = project_root.join("breadbox.toml");
+            if default.is_file() {
+                Ok(Some(
+                    canonicalize_path(&default)
+                        .with_context(|| "cannot resolve breadbox config")?,
+                ))
+            } else {
+                Ok(None)
+            }
+        }
     }
 }
 
@@ -74,24 +111,7 @@ impl ResolvedPaths {
         ))
         .with_context(|| "cannot resolve Cargo manifest")?;
 
-        let config_path = match paths.config_path.as_deref() {
-            Some(path) => Some(
-                canonicalize_path(&resolve_path(&project_root, path)).with_context(|| {
-                    format!("cannot resolve breadbox config: {}", path.display())
-                })?,
-            ),
-            None => {
-                let default = project_root.join("breadbox.toml");
-                if default.is_file() {
-                    Some(
-                        canonicalize_path(&default)
-                            .with_context(|| "cannot resolve breadbox config")?,
-                    )
-                } else {
-                    None
-                }
-            }
-        };
+        let config_path = resolve_config_path(&project_root, paths)?;
 
         Ok(Self {
             project_root,

@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
-use crate::formats::Format;
+use crate::formats::{Format, no_config_dependencies};
 use crate::pipeline::BuildContext;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -21,6 +21,7 @@ pub(super) static FORMAT: Format = Format {
     validate_config,
     build,
     dependencies: &[],
+    config_dependencies: no_config_dependencies,
 };
 
 fn validate_manifest(_manifest: &CargoManifest) -> Result<()> {

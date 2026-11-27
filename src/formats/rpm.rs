@@ -10,7 +10,7 @@ use crate::build_config::BuildConfig;
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
-use crate::formats::Format;
+use crate::formats::{Format, no_config_dependencies};
 use crate::linux::install::FileRole;
 use crate::linux::{self, install as linux_install, staging};
 use crate::pipeline::{self, BuildContext};
@@ -45,6 +45,7 @@ pub(super) static FORMAT: Format = Format {
     validate_config,
     build,
     dependencies: &[RPMBUILD],
+    config_dependencies: no_config_dependencies,
 };
 
 fn validate_manifest(manifest: &CargoManifest) -> Result<()> {

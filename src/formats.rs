@@ -8,6 +8,7 @@ use clap::ValueEnum;
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::{CARGO, Dependency};
+use crate::formats::config::FormatsConfig;
 use crate::install::InstallTarget;
 use crate::pipeline::BuildContext;
 
@@ -45,6 +46,7 @@ pub struct Format {
     validate_config: fn(&BreadboxConfig, &Path) -> Result<()>,
     build: fn(&BuildContext) -> Result<PathBuf>,
     dependencies: &'static [Dependency],
+    config_dependencies: fn(&FormatsConfig) -> Result<&'static [Dependency]>,
 }
 
 impl Format {
@@ -74,6 +76,13 @@ impl Format {
 
     pub(crate) fn dependencies(self) -> &'static [Dependency] {
         self.dependencies
+    }
+
+    pub(crate) fn config_dependencies(
+        self,
+        format_configs: &FormatsConfig,
+    ) -> Result<&'static [Dependency]> {
+        (self.config_dependencies)(format_configs)
     }
 
     pub(crate) fn validate_manifest(self, manifest: &CargoManifest) -> Result<()> {
@@ -210,12 +219,20 @@ pub(crate) fn install_targets(formats: &[Format]) -> Vec<InstallTarget> {
     targets
 }
 
-pub(crate) fn required_dependencies(formats: &[Format]) -> Vec<Dependency> {
+fn no_config_dependencies(_format_configs: &FormatsConfig) -> Result<&'static [Dependency]> {
+    Ok(&[])
+}
+
+pub(crate) fn required_dependencies(
+    formats: &[Format],
+    format_configs: &FormatsConfig,
+) -> Result<Vec<Dependency>> {
     let mut dependencies = vec![CARGO];
     for format in formats {
         dependencies.extend_from_slice(format.dependencies());
+        dependencies.extend_from_slice(format.config_dependencies(format_configs)?);
     }
-    dependencies
+    Ok(dependencies)
 }
 
 pub(crate) fn resolve_selected(formats: &[Format]) -> Result<Vec<Format>> {

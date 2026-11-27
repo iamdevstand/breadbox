@@ -13,6 +13,7 @@ use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
 use crate::formats::Format;
+use crate::formats::config::FormatsConfig;
 use crate::linux::install::FileRole;
 use crate::linux::{self, install as linux_install, staging};
 use crate::output;
@@ -25,10 +26,20 @@ const DPKG_DEB: Dependency =
 const SHLIBDEPS_STAGING_WARNING: &str =
     "binaries to analyze should already be installed in their package's directory";
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 struct Config {
     extra_depends: Vec<String>,
+    shlibdeps: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            extra_depends: Vec::new(),
+            shlibdeps: true,
+        }
+    }
 }
 
 impl Config {
@@ -49,7 +60,8 @@ pub(super) static FORMAT: Format = Format {
     validate_manifest,
     validate_config,
     build,
-    dependencies: &[DPKG_SHLIBDEPS, DPKG_DEB],
+    dependencies: &[DPKG_DEB],
+    config_dependencies,
 };
 
 pub(crate) fn package_name(name: &str) -> Result<String> {
@@ -97,11 +109,19 @@ fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
 }
 
 fn validate_config(breadbox: &BreadboxConfig, _root: &Path) -> Result<()> {
-    deb_config(breadbox)?.validate()
+    deb_config(&breadbox.formats)?.validate()
 }
 
-fn deb_config(breadbox: &BreadboxConfig) -> Result<Config> {
-    Ok(breadbox.formats.section("deb")?.unwrap_or_default())
+fn deb_config(format_configs: &FormatsConfig) -> Result<Config> {
+    Ok(format_configs.section("deb")?.unwrap_or_default())
+}
+
+fn config_dependencies(format_configs: &FormatsConfig) -> Result<&'static [Dependency]> {
+    if deb_config(format_configs)?.shlibdeps {
+        Ok(&[DPKG_SHLIBDEPS])
+    } else {
+        Ok(&[])
+    }
 }
 
 fn build(context: &BuildContext) -> Result<PathBuf> {
@@ -120,10 +140,14 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
 
     let desktop = crate::linux::desktop::generate(config)?;
     let staged = staging::stage(&stage, config, &desktop, context.format)?;
-    let binaries = elf_paths(&staged)?;
-    let deb_settings = deb_config(&config.breadbox)?;
+    let deb_settings = deb_config(&config.breadbox.formats)?;
     let extra_depends = deb_settings.extra_depends();
-    let depends = resolve_depends(&deb_dir, &binaries, &extra_depends)?;
+    let depends = if deb_settings.shlibdeps {
+        let binaries = elf_paths(&staged)?;
+        resolve_depends(&deb_dir, &binaries, &extra_depends)?
+    } else {
+        join_dependencies(&[], &extra_depends)
+    };
     let control = control_contents(config, &stage, depends.as_deref())?;
     let control_dir = stage.join("DEBIAN");
     fs::create_dir_all(&control_dir)

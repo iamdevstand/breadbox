@@ -230,7 +230,7 @@ fn short_error(error: &anyhow::Error) -> String {
 }
 
 fn check_dependencies(config: &BuildConfig) -> Result<()> {
-    let dependencies = required_dependencies(&config.formats);
+    let dependencies = required_dependencies(&config.formats, &config.breadbox.formats)?;
     dependencies::require(&config.project_root, &dependencies)
 }
 

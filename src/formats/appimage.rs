@@ -9,7 +9,7 @@ use crate::arch::Arch;
 use crate::build_config::BuildConfig;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
-use crate::formats::Format;
+use crate::formats::{Format, no_config_dependencies};
 use crate::linux;
 use crate::linux::install;
 use crate::linux::staging;
@@ -29,6 +29,7 @@ pub(super) static FORMAT: Format = Format {
     validate_config,
     build,
     dependencies: &[WGET, SHA256SUM],
+    config_dependencies: no_config_dependencies,
 };
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -14,6 +15,24 @@ pub struct FormatsConfig {
 }
 
 impl FormatsConfig {
+    pub(crate) fn load(path: Option<&Path>) -> Result<Self> {
+        let Some(path) = path else {
+            return Ok(Self::default());
+        };
+
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read config: {}", path.display()))?;
+        let raw: toml::Value = toml::from_str(&text)
+            .with_context(|| format!("cannot parse config: {}", path.display()))?;
+        match raw.get("formats") {
+            Some(value) => value
+                .clone()
+                .try_into::<Self>()
+                .with_context(|| format!("invalid [formats] in config: {}", path.display())),
+            None => Ok(Self::default()),
+        }
+    }
+
     pub(crate) fn section<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
         let Some(value) = self.sections.get(name) else {
             return Ok(None);

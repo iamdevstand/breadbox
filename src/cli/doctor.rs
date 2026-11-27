@@ -4,9 +4,9 @@ use clap::Args as ClapArgs;
 use super::{FormatArgs, PathArgs};
 use crate::{
     dependencies,
-    formats::{self, required_dependencies},
+    formats::{self, config::FormatsConfig, required_dependencies},
     output,
-    project::resolve_project_root,
+    project::ConfigPaths,
 };
 
 #[derive(ClapArgs, Debug)]
@@ -17,14 +17,16 @@ pub struct DoctorArgs {
 
 impl DoctorArgs {
     pub(super) fn run(&self, paths: &PathArgs) -> Result<()> {
-        let project_root = resolve_project_root(paths)?;
+        let config_paths = ConfigPaths::resolve(paths)?;
+        let project_root = &config_paths.project_root;
         let selected_formats = formats::resolve_selected(&self.selection.formats)?;
-        let required = required_dependencies(&selected_formats);
-        let missing = dependencies::missing(&project_root, &required);
+        let format_configs = FormatsConfig::load(config_paths.config_path.as_deref())?;
+        let required = required_dependencies(&selected_formats, &format_configs)?;
+        let missing = dependencies::missing(project_root, &required);
         output::dependency_header();
         let mut seen = Vec::new();
         for dependency in &required {
-            let label = dependency.label(&project_root);
+            let label = dependency.label(project_root);
             if seen.contains(&label) {
                 continue;
             }
