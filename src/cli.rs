@@ -7,20 +7,10 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Args as ClapArgs, Parser, Subcommand};
-use git_version::git_version;
 
 use crate::formats::Format;
 
 use self::{build::BuildArgs, doctor::DoctorArgs, info::InfoArgs, init::InitArgs};
-
-fn cli_version() -> &'static str {
-    let version = format!(
-        "{} ({})",
-        env!("CARGO_PKG_VERSION"),
-        git_version!(fallback = "unknown")
-    );
-    Box::leak(version.into_boxed_str())
-}
 
 #[derive(ClapArgs, Debug, Clone, Default)]
 pub struct PathArgs {
@@ -79,7 +69,7 @@ pub enum Command {
 #[derive(Parser, Debug)]
 #[command(
     name = "breadbox",
-    version = cli_version(),
+    version,
     about = "Package Rust desktop applications"
 )]
 pub struct Args {
