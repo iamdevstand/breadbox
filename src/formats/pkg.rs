@@ -14,7 +14,6 @@ use crate::dependencies::Dependency;
 use crate::formats::Format;
 use crate::linux::install::FileRole;
 use crate::linux::{self, install as linux_install, staging};
-use crate::output;
 use crate::pipeline::{self, BuildContext};
 
 const MAKEPKG: Dependency = Dependency::tool_with_message(
@@ -44,7 +43,6 @@ impl Config {
 
 pub(super) static FORMAT: Format = Format {
     name: "pkg",
-    label: "ARCH",
     hosts: &["linux"],
     capabilities: &[linux::LINUX_PACKAGE],
     install_targets: &[linux_install::TARGET],
@@ -124,7 +122,7 @@ fn validate_pkg_field(name: &str, value: Option<&str>, required: bool) -> Result
     Ok(())
 }
 
-pub(super) fn build(context: &BuildContext) -> Result<()> {
+pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
     let name = package_name(&config.manifest.package_name)?;
@@ -178,8 +176,7 @@ pub(super) fn build(context: &BuildContext) -> Result<()> {
     fs::copy(&source, &destination)
         .with_context(|| format!("cannot copy Arch package to {}", destination.display()))?;
 
-    output::artifact(context.format.label(), &destination);
-    Ok(())
+    Ok(destination)
 }
 
 fn pkgbuild(

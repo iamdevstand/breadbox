@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
@@ -13,7 +13,6 @@ use crate::formats::Format;
 use crate::linux;
 use crate::linux::install;
 use crate::linux::staging;
-use crate::output;
 use crate::pipeline::{self, BuildContext};
 
 const WGET: Dependency = Dependency::tool_with_message("wget", "Install wget");
@@ -22,7 +21,6 @@ const LINUXDEPLOY_RELEASE: &str = "1-alpha-20251107-1";
 
 pub(super) static FORMAT: Format = Format {
     name: "appimage",
-    label: "APPIMAGE",
     hosts: &["linux"],
     capabilities: &[linux::LINUX_PACKAGE],
     install_targets: &[install::TARGET],
@@ -56,7 +54,7 @@ fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build(context: &BuildContext) -> Result<()> {
+fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
     let desktop_icon = desktop_icon_value(&desktop)?;
@@ -138,8 +136,7 @@ fn build(context: &BuildContext) -> Result<()> {
         bail!("linuxdeploy did not produce {}", destination.display());
     }
 
-    output::artifact(context.format.label(), &destination);
-    Ok(())
+    Ok(destination)
 }
 
 fn artifact_name(config: &BuildConfig) -> String {

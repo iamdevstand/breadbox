@@ -13,6 +13,7 @@ mod linux;
 mod output;
 mod pipeline;
 mod project;
+mod report;
 
 fn main() {
     if let Err(error) = cli::run() {

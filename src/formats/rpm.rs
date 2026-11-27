@@ -13,7 +13,6 @@ use crate::dependencies::Dependency;
 use crate::formats::Format;
 use crate::linux::install::FileRole;
 use crate::linux::{self, install as linux_install, staging};
-use crate::output;
 use crate::pipeline::{self, BuildContext};
 
 const RPMBUILD: Dependency = Dependency::tool_with_message(
@@ -39,7 +38,6 @@ impl Config {
 
 pub(super) static FORMAT: Format = Format {
     name: "rpm",
-    label: "RPM",
     hosts: &["linux"],
     capabilities: &[linux::LINUX_PACKAGE],
     install_targets: &[linux_install::TARGET],
@@ -96,7 +94,7 @@ fn validate_spec_field(name: &str, value: Option<&str>, required: bool) -> Resul
     Ok(())
 }
 
-pub(super) fn build(context: &BuildContext) -> Result<()> {
+pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
     let package_name = &config.manifest.package_name;
@@ -173,8 +171,7 @@ pub(super) fn build(context: &BuildContext) -> Result<()> {
     pipeline::execute(&mut command)?;
 
     let destination = find_rpm(&rpmbuild_dir.join("RPMS"), config)?;
-    output::artifact(context.format.label(), &destination);
-    Ok(())
+    Ok(destination)
 }
 
 fn rpm_arch(arch: Arch) -> &'static str {

@@ -1,5 +1,5 @@
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use anyhow::{Result, bail};
@@ -38,23 +38,18 @@ impl Capability {
 #[derive(Clone, Copy)]
 pub struct Format {
     name: &'static str,
-    label: &'static str,
     hosts: &'static [&'static str],
     capabilities: &'static [Capability],
     install_targets: &'static [InstallTarget],
     validate_manifest: fn(&CargoManifest) -> Result<()>,
     validate_config: fn(&BreadboxConfig, &Path) -> Result<()>,
-    build: fn(&BuildContext) -> Result<()>,
+    build: fn(&BuildContext) -> Result<PathBuf>,
     dependencies: &'static [Dependency],
 }
 
 impl Format {
     pub fn name(self) -> &'static str {
         self.name
-    }
-
-    pub(crate) fn label(self) -> &'static str {
-        self.label
     }
 
     pub(crate) fn supports_host(self) -> bool {
@@ -89,7 +84,7 @@ impl Format {
         (self.validate_config)(config, root)
     }
 
-    pub(crate) fn build(self, context: &BuildContext) -> Result<()> {
+    pub(crate) fn build(self, context: &BuildContext) -> Result<PathBuf> {
         if !self.supports_host() {
             bail!(
                 "format '{}' requires {} host (current: {})",
@@ -107,7 +102,6 @@ impl std::fmt::Debug for Format {
         formatter
             .debug_struct("Format")
             .field("name", &self.name)
-            .field("label", &self.label)
             .finish()
     }
 }

@@ -4,7 +4,8 @@ use anyhow::Result;
 use clap::Args as ClapArgs;
 
 use super::{FormatArgs, PathArgs};
-use crate::{build_config::BuildConfig, cancel, output, pipeline};
+use crate::output::ConfigSummaryMode;
+use crate::{build_config::BuildConfig, cancel, pipeline};
 
 #[derive(ClapArgs, Debug, Clone)]
 pub struct BuildArgs {
@@ -49,7 +50,12 @@ impl BuildArgs {
             self.locked(),
             self.keep_temp,
         )?;
-        config.print_summary();
+        let mode = if self.dry_run {
+            ConfigSummaryMode::DryRun
+        } else {
+            ConfigSummaryMode::Build
+        };
+        config.print_config_summary(mode);
         if self.dry_run {
             return Ok(());
         }
@@ -57,8 +63,10 @@ impl BuildArgs {
         cancel::install()?;
         let result = pipeline::run(&config);
         if cancel::requested() {
-            output::interrupted();
             std::process::exit(130);
+        }
+        if result.is_err() {
+            std::process::exit(1);
         }
         result
     }

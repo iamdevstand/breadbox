@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -6,7 +6,6 @@ use serde::Deserialize;
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
-use crate::output;
 use crate::pipeline::BuildContext;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -15,7 +14,6 @@ struct Config {}
 
 pub(super) static FORMAT: Format = Format {
     name: "raw",
-    label: "RAW",
     hosts: &[],
     capabilities: &[],
     install_targets: &[],
@@ -38,7 +36,7 @@ fn raw_config(breadbox: &BreadboxConfig) -> Result<Config> {
     Ok(breadbox.formats.section("raw")?.unwrap_or_default())
 }
 
-pub(super) fn build(context: &BuildContext) -> Result<()> {
+pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let manifest = &config.manifest;
 
@@ -82,6 +80,5 @@ pub(super) fn build(context: &BuildContext) -> Result<()> {
         std::fs::set_permissions(&destination, permissions)?;
     }
 
-    output::artifact(context.format.label(), &destination);
-    Ok(())
+    Ok(destination)
 }

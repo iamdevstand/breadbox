@@ -22,6 +22,8 @@ const DPKG_SHLIBDEPS: Dependency =
     Dependency::tool_with_message("dpkg-shlibdeps", "Install dpkg-dev on a dpkg-based system");
 const DPKG_DEB: Dependency =
     Dependency::tool_with_message("dpkg-deb", "Install dpkg on a dpkg-based system");
+const SHLIBDEPS_STAGING_WARNING: &str =
+    "binaries to analyze should already be installed in their package's directory";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -41,7 +43,6 @@ impl Config {
 
 pub(super) static FORMAT: Format = Format {
     name: "deb",
-    label: "DEB",
     hosts: &["linux"],
     capabilities: &[linux::LINUX_PACKAGE],
     install_targets: &[linux_install::TARGET],
@@ -103,8 +104,12 @@ fn deb_config(breadbox: &BreadboxConfig) -> Result<Config> {
     Ok(breadbox.formats.section("deb")?.unwrap_or_default())
 }
 
-fn build(context: &BuildContext) -> Result<()> {
+fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
+    let package = package_name(&config.manifest.package_name)?;
+    let version = debian_version(&config.manifest.version);
+    let arch = deb_arch(config.arch);
+
     let deb_dir = context.temp.join("deb");
     let debian_dir = deb_dir.join("debian");
     let stage = deb_dir.join("stage");
@@ -127,12 +132,9 @@ fn build(context: &BuildContext) -> Result<()> {
         .with_context(|| format!("cannot write {}", control_dir.join("control").display()))?;
     write_conffiles(&control_dir, &stage, &staged)?;
 
-    let destination = config.out_dir.join(format!(
-        "{}_{}_{}.deb",
-        package_name(&config.manifest.package_name)?,
-        debian_version(&config.manifest.version),
-        deb_arch(config.arch)
-    ));
+    let destination = config
+        .out_dir
+        .join(format!("{package}_{version}_{arch}.deb"));
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create directory: {}", parent.display()))?;
@@ -140,6 +142,7 @@ fn build(context: &BuildContext) -> Result<()> {
 
     let mut command = Command::new("dpkg-deb");
     command
+        .arg("--verbose")
         .arg("--root-owner-group")
         .arg("--build")
         .arg(&stage)
@@ -149,8 +152,7 @@ fn build(context: &BuildContext) -> Result<()> {
         bail!("dpkg-deb did not produce {}", destination.display());
     }
 
-    output::artifact(context.format.label(), &destination);
-    Ok(())
+    Ok(destination)
 }
 
 fn control_contents(config: &BuildConfig, stage: &Path, depends: Option<&str>) -> Result<String> {
@@ -262,9 +264,14 @@ fn resolve_depends(root: &Path, binaries: &[PathBuf], extra: &[&str]) -> Result<
     }
 
     let mut command = Command::new("dpkg-shlibdeps");
-    command.arg("-O");
+    command.arg("-v").arg("-O");
     for binary in binaries {
-        command.arg(binary);
+        let relative = binary.strip_prefix(root).unwrap_or(binary);
+        command.arg(if relative.is_absolute() {
+            relative.to_path_buf()
+        } else {
+            Path::new(".").join(relative)
+        });
     }
     let output = command
         .current_dir(root)
@@ -277,14 +284,24 @@ fn resolve_depends(root: &Path, binaries: &[PathBuf], extra: &[&str]) -> Result<
             message.trim().lines().next().unwrap_or("unknown error")
         );
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for line in stderr.lines() {
+        if !line.trim().is_empty() && !line.contains(SHLIBDEPS_STAGING_WARNING) {
+            output::tool_error_line(line);
+        }
+    }
     let stdout =
         String::from_utf8(output.stdout).context("dpkg-shlibdeps produced invalid output")?;
-    let value = stdout
-        .lines()
-        .find_map(|line| line.strip_prefix("shlibs:Depends="))
-        .unwrap_or_default()
-        .trim();
-    Ok(join_dependencies(&[value], extra))
+    let mut depends = None;
+    for line in stdout.lines() {
+        if let Some(value) = line.strip_prefix("shlibs:Depends=") {
+            depends = Some(value.trim().to_string());
+        } else if !line.trim().is_empty() {
+            output::tool_line(line);
+        }
+    }
+    let value = depends.context("dpkg-shlibdeps did not report shlibs:Depends")?;
+    Ok(join_dependencies(&[&value], extra))
 }
 
 fn join_dependencies(values: &[&str], extra: &[&str]) -> Option<String> {

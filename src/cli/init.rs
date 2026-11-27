@@ -104,7 +104,6 @@ impl InitArgs {
             default_build: !self.no_default_build,
         };
 
-        output::banner();
         output::init_header();
 
         let mut files = GeneratedFiles::default();

@@ -12,6 +12,7 @@ use crate::components;
 use crate::dependencies;
 use crate::formats::{Format, required_dependencies};
 use crate::output;
+use crate::report::{BuildOutcome, BuildReport, StepRef};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -62,11 +63,47 @@ impl Drop for TempDir {
     }
 }
 
+#[derive(Clone, Copy)]
+enum TempDisposition {
+    Clean,
+    Keep,
+    Preserve,
+}
+
 pub fn run(config: &BuildConfig) -> Result<()> {
-    output::banner();
+    let mut report = BuildReport::new(config.formats.iter().map(|format| format.name()));
+    let result = run_steps(config, &mut report);
+    if !cancel::requested()
+        && let Err(error) = &result
+    {
+        if report.has_failure() {
+            let reason = if report.is_binary_failed() {
+                "binary failed"
+            } else {
+                "format failed"
+            };
+            report.mark_unattempted(reason);
+        } else {
+            report.fail_setup(short_error(error));
+            report.mark_unattempted("setup failed");
+        }
+    }
+    let outcome = if cancel::requested() {
+        report.cancel_pending();
+        BuildOutcome::Interrupted
+    } else if result.is_err() {
+        BuildOutcome::Failed
+    } else {
+        BuildOutcome::Succeeded
+    };
+    output::build_summary(&report, outcome, config);
+    result
+}
+
+fn run_steps(config: &BuildConfig, report: &mut BuildReport) -> Result<()> {
     cancel::abort_if_requested()?;
     check_dependencies(config)?;
-    step("Building binary", || cargo_build(config))?;
+    step(report, StepRef::Binary, || cargo_build(config))?;
 
     fs::create_dir_all(&config.out_dir).with_context(|| {
         format!(
@@ -77,60 +114,95 @@ pub fn run(config: &BuildConfig) -> Result<()> {
 
     let temp = TempDir::new()?;
     let temp_path = temp.path().to_path_buf();
+    let mut disposition = TempDisposition::Clean;
 
-    if let Err(error) = components::prepare(config, &temp_path) {
-        preserve_temp(temp, config);
-        return Err(error);
-    }
-
-    let mut failed = Vec::new();
-    for format in &config.formats {
+    let result = (|| {
         if cancel::requested() {
-            preserve_temp(temp, config);
+            disposition = TempDisposition::Keep;
             return Err(cancel::interrupted());
         }
-        let context = BuildContext {
-            config,
-            temp: &temp_path,
-            format: *format,
-        };
-        let label = format!("Building {}", format.label());
-        if let Err(error) = step(&label, || format.build(&context)) {
-            if cancel::requested() {
-                preserve_temp(temp, config);
-                return Err(error);
+        if let Err(error) = components::prepare(config, &temp_path) {
+            if config.keep_temp {
+                disposition = TempDisposition::Keep;
             }
-            failed.push((format.name().to_string(), error));
+            return Err(error);
         }
-    }
 
-    if cancel::requested() {
-        preserve_temp(temp, config);
-        return Err(cancel::interrupted());
-    }
+        let mut failed = Vec::new();
+        for format in &config.formats {
+            if cancel::requested() {
+                disposition = TempDisposition::Keep;
+                return Err(cancel::interrupted());
+            }
 
-    if failed.is_empty() {
-        preserve_temp(temp, config);
-        return Ok(());
-    }
+            let context = BuildContext {
+                config,
+                temp: &temp_path,
+                format: *format,
+            };
+            let result = step(report, StepRef::Format(format.name()), || {
+                format.build(&context)
+            });
+            match result {
+                Ok(path) => report.artifact(format.name(), &path),
+                Err(error) => {
+                    if cancel::requested() {
+                        disposition = TempDisposition::Keep;
+                        return Err(error);
+                    }
+                    failed.push((format.name(), error));
+                }
+            }
+        }
 
-    let kept = temp.keep();
-    output::temp_preserved(&kept);
-    output::format_failures(&failed);
-    bail!(
-        "format build failed: {}",
-        failed
+        if cancel::requested() {
+            disposition = TempDisposition::Keep;
+            return Err(cancel::interrupted());
+        }
+        if failed.is_empty() {
+            disposition = TempDisposition::Keep;
+            return Ok(());
+        }
+
+        disposition = TempDisposition::Preserve;
+        let names = failed
             .iter()
-            .map(|(name, _)| name.as_str())
+            .map(|(name, _)| *name)
             .collect::<Vec<_>>()
-            .join(", ")
-    )
+            .join(", ");
+        bail!("build failed for {names}")
+    })();
+
+    finish_temp(temp, config, report, disposition);
+    result
 }
 
-fn preserve_temp(temp: TempDir, config: &BuildConfig) {
-    if config.keep_temp {
-        let kept = temp.keep();
-        output::temp_kept(&kept);
+fn finish_temp(
+    temp: TempDir,
+    config: &BuildConfig,
+    report: &mut BuildReport,
+    disposition: TempDisposition,
+) {
+    match disposition {
+        TempDisposition::Keep if config.keep_temp => {
+            let kept = temp.keep();
+            report.temp_kept(&kept);
+        }
+        TempDisposition::Preserve => {
+            let kept = temp.keep();
+            report.temp_preserved(&kept);
+        }
+        _ => {}
+    }
+}
+
+fn short_error(error: &anyhow::Error) -> String {
+    let text = error.to_string();
+    let first = text.lines().next().unwrap_or_default().trim();
+    if first.is_empty() {
+        error.root_cause().to_string()
+    } else {
+        first.to_string()
     }
 }
 
@@ -177,7 +249,9 @@ pub(crate) fn execute(command: &mut Command) -> Result<()> {
             .with_context(|| format!("cannot check {description}"))?
         {
             if !status.success() {
-                bail!("command failed (exit {status}): {description}");
+                let code = status.code().unwrap_or(-1);
+                let program = command.get_program().to_string_lossy();
+                bail!("{program} failed with exit code {code}");
             }
             return Ok(());
         }
@@ -196,26 +270,27 @@ fn describe(command: &Command) -> String {
     parts.join(" ")
 }
 
-fn step<F>(label: &str, action: F) -> Result<()>
+fn step<T, F>(report: &mut BuildReport, id: StepRef<'_>, action: F) -> Result<T>
 where
-    F: FnOnce() -> Result<()>,
+    F: FnOnce() -> Result<T>,
 {
     cancel::abort_if_requested()?;
-    output::section(label);
+    output::step_start(id);
     let started = Instant::now();
     let result = action();
     let elapsed = started.elapsed();
-    cancel::abort_if_requested()?;
+    output::step_finish(id, elapsed);
+    if cancel::requested() {
+        report.cancel(id, elapsed);
+        return result.and_then(|_| Err(cancel::interrupted()));
+    }
     match result {
-        Ok(()) => {
-            output::success(label, elapsed);
-            Ok(())
+        Ok(value) => {
+            report.succeed(id, elapsed);
+            Ok(value)
         }
         Err(error) => {
-            if cancel::requested() {
-                return Err(error);
-            }
-            output::fail(label, elapsed);
+            report.fail(id, elapsed, short_error(&error));
             Err(error)
         }
     }

@@ -78,7 +78,7 @@ impl BuildConfig {
         &self.binary_path
     }
 
-    pub fn print_summary(&self) {
-        output::config_summary(self);
+    pub fn print_config_summary(&self, mode: output::ConfigSummaryMode) {
+        output::config_summary(self, mode);
     }
 }
