@@ -1,9 +1,11 @@
 use std::fs;
+use std::path::Path;
 
 use anyhow::{Context, Result};
 
 use crate::build_config::BuildConfig;
 use crate::components;
+use crate::config::BreadboxConfig;
 
 pub fn generate(config: &BuildConfig) -> Result<String> {
     let mut entries = if let Some(template) = config
@@ -35,6 +37,28 @@ pub fn generate(config: &BuildConfig) -> Result<String> {
         lines.push(format!("{key}={}", sanitize(&value)));
     }
     Ok(format!("{}\n", lines.join("\n")))
+}
+
+pub fn icon_value(config: &BreadboxConfig, root: &Path) -> Result<Option<String>> {
+    let template = config.linux.desktop_template_path(root);
+    let mut value = if template.is_none() {
+        Some(config.identifier()?.to_string())
+    } else {
+        None
+    };
+    if let Some(template) = template {
+        let contents = fs::read_to_string(&template)
+            .with_context(|| format!("cannot read desktop template: {}", template.display()))?;
+        for (key, entry) in parse_desktop(&contents) {
+            if key == "Icon" {
+                value = Some(entry);
+            }
+        }
+    }
+    if let Some(entry) = config.linux.desktop.extra.get("Icon") {
+        value = Some(entry.clone());
+    }
+    Ok(value.map(|value| sanitize(&value)))
 }
 
 fn default_entries(config: &BuildConfig) -> Result<Vec<(String, String)>> {

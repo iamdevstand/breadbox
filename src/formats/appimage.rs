@@ -42,9 +42,17 @@ fn validate_manifest(_manifest: &crate::cargo_manifest::CargoManifest) -> Result
 
 fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
     let _: Option<Config> = config.formats.section("appimage")?;
-    if config.linux.resolved_icons(root)?.is_empty() {
+    let icons = config.linux.resolved_icons(root)?;
+    if icons.is_empty() {
         bail!("appimage requires at least one linux.icons entry");
     }
+    let preferred = linux::config::LinuxConfig::preferred_icon(&icons)
+        .context("appimage requires a usable linux.icons entry")?;
+    let icon = linux::desktop::icon_value(config, root)?
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .context("desktop entry must contain a non-empty Icon value for appimage builds")?;
+    root_icon_filename(&icon, preferred.extension)?;
     Ok(())
 }
 

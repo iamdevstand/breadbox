@@ -72,7 +72,16 @@ impl BreadboxConfig {
     }
 
     fn check_version(&self) -> Result<()> {
-        let configured = require_value(self.breadbox_version.as_deref(), "breadbox-version")?;
+        let Some(configured) = self
+            .breadbox_version
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        else {
+            crate::output::warning(
+                "config has no usable breadbox-version, compatibility is unverified",
+            );
+            return Ok(());
+        };
         let installed = env!("CARGO_PKG_VERSION");
         let configured_version = parse_version(configured)
             .ok_or_else(|| anyhow!("invalid breadbox-version: {configured}"))?;

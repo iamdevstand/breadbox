@@ -64,7 +64,7 @@ pub struct ResolvedInstall {
 
 impl ResolvedInstall {
     pub fn resolve(config: &InstallConfig, formats: &[Format], root: &Path) -> Result<Self> {
-        config.validate_targets()?;
+        config.validate_targets(formats)?;
         let mut resolved = Self::default();
         for target in crate::formats::install_targets(formats) {
             match target.key() {
@@ -103,12 +103,23 @@ impl InstallConfig {
         Ok(())
     }
 
-    fn validate_targets(&self) -> Result<()> {
-        let known = crate::formats::all_formats()
+    fn validate_targets(&self, formats: &[Format]) -> Result<()> {
+        let known = formats
             .iter()
             .flat_map(|format| format.install_targets())
             .map(|target| target.key())
             .collect::<BTreeSet<_>>();
+        if self.linux.is_some()
+            && !formats.iter().any(|format| {
+                format
+                    .install_targets()
+                    .contains(&crate::linux::install::TARGET)
+            })
+        {
+            crate::output::warning(
+                "[install.linux] is unused because no selected format supports Linux install files",
+            );
+        }
         for target in self.targets.keys() {
             if !known.contains(target.as_str()) {
                 bail!("unknown [install.{target}] target");
@@ -189,6 +200,9 @@ pub(crate) fn resolve_format_filter(
         if !resolved.contains(&format) {
             resolved.push(format);
         }
+    }
+    if resolved.is_empty() {
+        bail!("install file '{id}' has an empty format filter");
     }
     Ok(Some(resolved))
 }

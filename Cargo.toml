@@ -1,7 +1,8 @@
 [package]
 name = "breadbox"
-version = "0.0.0"
+version = "0.0.1"
 edition = "2024"
+rust-version = "1.88"
 authors = ["Devstand"]
 description = "Rust build system for desktop applications"
 license = "MIT"
