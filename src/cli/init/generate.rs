@@ -2,7 +2,7 @@ use std::path::Path;
 
 use super::{GeneratedFiles, GeneratedKind, InitContext};
 
-const INSTALL_COMMAND: &str = "cargo install breadbox --locked";
+const INSTALL_COMMAND: &str = "cargo install breadbox --version 0.0.1-alpha.1 --locked";
 
 pub(crate) fn render_launchers(context: &InitContext, files: &mut GeneratedFiles) {
     let sh_args = sh_path_args(context);
