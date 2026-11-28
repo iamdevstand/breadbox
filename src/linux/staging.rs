@@ -24,7 +24,7 @@ pub fn stage(
     desktop_contents: &str,
     format: Format,
 ) -> Result<StagedPaths> {
-    let identifier = config.breadbox.identifier()?;
+    let identifier = config.breadbox.linux.identifier()?;
     let bin_dir = root.join("usr/bin");
     let applications = root.join("usr/share/applications");
     let mut files = Vec::new();

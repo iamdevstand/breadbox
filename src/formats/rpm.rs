@@ -112,7 +112,7 @@ pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
 
     let description = config.manifest.description.as_deref().unwrap_or("");
     let license_name = config.manifest.license.as_deref().unwrap_or("");
-    let long_description = config.breadbox.description_long()?;
+    let long_description = config.breadbox.linux.description_long()?;
 
     let mut spec = vec![
         format!("Name:       {package_name}"),

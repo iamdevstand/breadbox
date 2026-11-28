@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::config::BreadboxConfig;
@@ -9,6 +9,9 @@ use crate::config::BreadboxConfig;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LinuxConfig {
+    pub identifier: Option<String>,
+    pub description_long: Option<String>,
+    pub categories: Option<String>,
     #[serde(default)]
     pub icons: BTreeMap<String, String>,
     #[serde(default)]
@@ -38,14 +41,35 @@ pub fn validate(config: &BreadboxConfig, root: &Path) -> Result<()> {
             template.display()
         );
     }
-    config.identifier()?;
-    config.categories()?;
-    config.description_long()?;
+    config.linux.identifier()?;
+    config.linux.categories()?;
+    config.linux.description_long()?;
     config.linux.resolved_icons(root)?;
     Ok(())
 }
 
 impl LinuxConfig {
+    pub fn identifier(&self) -> Result<&str> {
+        let identifier = require_value(self.identifier.as_deref(), "linux.identifier")?.trim();
+        if identifier == "."
+            || identifier == ".."
+            || !identifier
+                .chars()
+                .all(|value| value.is_ascii_alphanumeric() || matches!(value, '.' | '_' | '-'))
+        {
+            bail!("linux.identifier must be a single safe filename component");
+        }
+        Ok(identifier)
+    }
+
+    pub fn description_long(&self) -> Result<&str> {
+        require_value(self.description_long.as_deref(), "linux.description-long")
+    }
+
+    pub fn categories(&self) -> Result<&str> {
+        require_value(self.categories.as_deref(), "linux.categories")
+    }
+
     pub fn resolved_icons(&self, root: &Path) -> Result<Vec<ResolvedIcon>> {
         let mut icons = Vec::new();
         for (size, value) in &self.icons {
@@ -122,4 +146,10 @@ fn resolve_path(root: &Path, value: &str) -> PathBuf {
     } else {
         root.join(path)
     }
+}
+
+fn require_value<'a>(input: Option<&'a str>, label: &str) -> Result<&'a str> {
+    input
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| anyhow!("missing required config field: {label}"))
 }

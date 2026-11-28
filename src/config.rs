@@ -18,9 +18,6 @@ use crate::test_gate::TestConfig;
 pub struct BreadboxConfig {
     pub breadbox_version: Option<String>,
     pub app_name: Option<String>,
-    pub identifier: Option<String>,
-    pub description_long: Option<String>,
-    pub categories: Option<String>,
     pub components: ComponentsConfig,
     pub linux: LinuxConfig,
     pub install: InstallConfig,
@@ -50,27 +47,6 @@ impl BreadboxConfig {
 
     pub fn app_name<'a>(&'a self, fallback: &'a str) -> &'a str {
         value(self.app_name.as_deref()).unwrap_or(fallback)
-    }
-
-    pub fn identifier(&self) -> Result<&str> {
-        let identifier = require_value(self.identifier.as_deref(), "identifier")?.trim();
-        if identifier == "."
-            || identifier == ".."
-            || !identifier
-                .chars()
-                .all(|value| value.is_ascii_alphanumeric() || matches!(value, '.' | '_' | '-'))
-        {
-            anyhow::bail!("identifier must be a single safe filename component");
-        }
-        Ok(identifier)
-    }
-
-    pub fn description_long(&self) -> Result<&str> {
-        require_value(self.description_long.as_deref(), "description-long")
-    }
-
-    pub fn categories(&self) -> Result<&str> {
-        require_value(self.categories.as_deref(), "categories")
     }
 
     fn check_version(&self) -> Result<()> {
@@ -111,10 +87,6 @@ impl BreadboxConfig {
 
 fn value(value: Option<&str>) -> Option<&str> {
     value.filter(|value| !value.trim().is_empty())
-}
-
-fn require_value<'a>(input: Option<&'a str>, label: &str) -> Result<&'a str> {
-    value(input).ok_or_else(|| anyhow!("missing required config field: {label}"))
 }
 
 fn parse_version(input: &str) -> Option<(u64, u64, u64)> {

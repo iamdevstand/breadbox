@@ -42,7 +42,7 @@ pub fn generate(config: &BuildConfig) -> Result<String> {
 pub fn icon_value(config: &BreadboxConfig, root: &Path) -> Result<Option<String>> {
     let template = config.linux.desktop_template_path(root);
     let mut value = if template.is_none() {
-        Some(config.identifier()?.to_string())
+        Some(config.linux.identifier()?.to_string())
     } else {
         None
     };
@@ -63,7 +63,7 @@ pub fn icon_value(config: &BreadboxConfig, root: &Path) -> Result<Option<String>
 
 fn default_entries(config: &BuildConfig) -> Result<Vec<(String, String)>> {
     let app_name = config.breadbox.app_name(&config.manifest.package_name);
-    let categories = config.breadbox.categories()?;
+    let categories = config.breadbox.linux.categories()?;
     let comment = config.manifest.description.as_deref().unwrap_or("");
     let mut entries = vec![
         ("Name".into(), app_name.to_string()),
@@ -76,7 +76,10 @@ fn default_entries(config: &BuildConfig) -> Result<Vec<(String, String)>> {
     if !config.breadbox.linux.icons.is_empty() {
         entries.insert(
             2,
-            ("Icon".into(), config.breadbox.identifier()?.to_string()),
+            (
+                "Icon".into(),
+                config.breadbox.linux.identifier()?.to_string(),
+            ),
         );
     }
     Ok(entries)

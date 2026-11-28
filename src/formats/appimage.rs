@@ -60,7 +60,7 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
     let desktop_icon = desktop_icon_value(&desktop)?;
-    let identifier = config.breadbox.identifier()?;
+    let identifier = config.breadbox.linux.identifier()?;
     let arch = appimage_arch(config.arch);
 
     let appdir = context

@@ -217,7 +217,7 @@ fn control_contents(config: &BuildConfig, stage: &Path, depends: Option<&str>) -
         lines.push(format!("Homepage: {homepage}"));
     }
     lines.push(format!("Description: {description}"));
-    for line in config.breadbox.description_long()?.lines() {
+    for line in config.breadbox.linux.description_long()?.lines() {
         if line.is_empty() {
             lines.push(" .".to_string());
         } else {
