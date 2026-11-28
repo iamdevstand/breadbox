@@ -1,4 +1,5 @@
 mod build;
+mod completions;
 mod doctor;
 mod info;
 mod init;
@@ -6,11 +7,14 @@ mod init;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::{Args as ClapArgs, Parser, Subcommand};
+use clap::{Args as ClapArgs, Parser, Subcommand, ValueHint};
 
 use crate::formats::Format;
 
-use self::{build::BuildArgs, doctor::DoctorArgs, info::InfoArgs, init::InitArgs};
+use self::{
+    build::BuildArgs, completions::CompletionsArgs, doctor::DoctorArgs, info::InfoArgs,
+    init::InitArgs,
+};
 
 #[derive(ClapArgs, Debug, Clone, Default)]
 pub struct PathArgs {
@@ -19,6 +23,7 @@ pub struct PathArgs {
         long = "project-root",
         value_name = "PATH",
         global = true,
+        value_hint = ValueHint::DirPath,
         help = "Project root (default: current directory)"
     )]
     pub project_root: Option<PathBuf>,
@@ -27,6 +32,7 @@ pub struct PathArgs {
         long = "manifest-path",
         value_name = "PATH",
         global = true,
+        value_hint = ValueHint::FilePath,
         help = "Cargo manifest (default: Cargo.toml in the project root)"
     )]
     pub manifest_path: Option<PathBuf>,
@@ -35,6 +41,7 @@ pub struct PathArgs {
         long = "config",
         value_name = "PATH",
         global = true,
+        value_hint = ValueHint::FilePath,
         help = "Breadbox config (optional; default: breadbox.toml in the project root)"
     )]
     pub config_path: Option<PathBuf>,
@@ -64,6 +71,8 @@ pub enum Command {
     Info(InfoArgs),
     #[command(about = "Create breadbox.toml")]
     Init(InitArgs),
+    #[command(about = "Generate shell completion scripts")]
+    Completions(CompletionsArgs),
 }
 
 #[derive(Parser, Debug)]
@@ -87,5 +96,6 @@ pub fn run() -> Result<()> {
         Command::Doctor(doctor) => doctor.run(&args.paths),
         Command::Info(info) => info.run(&args.paths),
         Command::Init(init) => init.run(&args.paths),
+        Command::Completions(completions) => completions.run(),
     }
 }

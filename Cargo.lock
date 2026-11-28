@@ -81,6 +81,7 @@ dependencies = [
  "anstyle",
  "anyhow",
  "clap",
+ "clap_complete",
  "ctrlc",
  "serde",
  "serde_json",
@@ -117,6 +118,15 @@ checksum = "ec0797fb7aeb1406c84efac526901f7ec3ead2124f946b494e72879d4b54704d"
 dependencies = [
  "anstyle",
  "clap_lex",
+]
+
+[[package]]
+name = "clap_complete"
+version = "4.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848"
+dependencies = [
+ "clap",
 ]
 
 [[package]]

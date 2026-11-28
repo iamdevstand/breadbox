@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::Args as ClapArgs;
+use clap::{Args as ClapArgs, ValueHint};
 
 use super::{FormatArgs, PathArgs};
 use crate::output::ConfigSummaryMode;
@@ -13,7 +13,12 @@ pub struct BuildArgs {
     #[command(flatten)]
     pub selection: FormatArgs,
 
-    #[arg(long = "out-dir", value_name = "PATH", help = "Output directory")]
+    #[arg(
+        long = "out-dir",
+        value_name = "PATH",
+        value_hint = ValueHint::DirPath,
+        help = "Output directory"
+    )]
     pub out_dir: Option<PathBuf>,
 
     #[arg(

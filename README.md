@@ -20,6 +20,34 @@ Check that it is on your PATH:
 breadbox --version
 ```
 
+## Shell completions
+
+Install completions for your shell into the standard user directory:
+
+```sh
+breadbox completions bash --install
+```
+
+`--install` supports Bash, Zsh and Fish on Unix, and PowerShell on Windows:
+
+- Bash: `$XDG_DATA_HOME/bash-completion/completions/breadbox` or `~/.local/share/bash-completion/completions/breadbox`
+- Zsh: `$XDG_DATA_HOME/zsh/site-functions/_breadbox` or `~/.local/share/zsh/site-functions/_breadbox`
+- Fish: `$XDG_CONFIG_HOME/fish/completions/breadbox.fish` or `~/.config/fish/completions/breadbox.fish`
+- Windows PowerShell: `%USERPROFILE%\Documents\PowerShell\completions\breadbox.ps1`
+
+Fish loads the installed file automatically. Bash needs `bash-completion` enabled. Zsh prints the
+`fpath` line to add to `~/.zshrc` before `compinit`. Windows PowerShell prints the `$PROFILE`
+dot-source line to add to your profile. Bash, Zsh and Fish on Windows require `--path`.
+
+Use `--dry-run` to show the target, `--force` to overwrite, and `--path` to choose a custom location:
+
+```sh
+breadbox completions zsh --install --path ~/.zfunc/_breadbox
+```
+
+Without `--install`, the script is printed to stdout for manual installation. Elvish also supports
+stdout; use `--path` with `--install` for a custom location.
+
 ## Quick start
 
 In an existing Rust project:

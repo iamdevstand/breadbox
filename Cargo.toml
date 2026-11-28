@@ -26,6 +26,7 @@ clap = { version = "4", default-features = false, features = [
   "usage",
   "error-context",
 ] }
+clap_complete = "4"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [profile.release]
