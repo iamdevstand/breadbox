@@ -49,7 +49,7 @@ pub(crate) struct FormatArgs {
         num_args = 1..,
         value_name = "FORMAT",
         value_enum,
-        help = "Format to build or check"
+        help = "Required format to build or check, repeatable or comma-separated"
     )]
     pub(crate) formats: Vec<Format>,
 }

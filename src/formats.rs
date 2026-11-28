@@ -237,7 +237,14 @@ pub(crate) fn required_dependencies(
 
 pub(crate) fn resolve_selected(formats: &[Format]) -> Result<Vec<Format>> {
     if formats.is_empty() {
-        return Ok(host_supported_formats());
+        let available = host_supported_formats()
+            .iter()
+            .map(|format| format.name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        bail!(
+            "no format specified, supported formats on this host: {available}; other formats are not supported on this host"
+        );
     }
 
     let formats = deduplicate(formats);
