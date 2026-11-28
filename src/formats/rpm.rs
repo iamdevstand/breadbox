@@ -48,7 +48,30 @@ pub(super) static FORMAT: Format = Format {
     config_dependencies: no_config_dependencies,
 };
 
+pub(crate) fn package_name(name: &str) -> Result<String> {
+    let mut output = String::new();
+    for character in name.chars() {
+        let character = character.to_ascii_lowercase();
+        if character.is_ascii_alphanumeric() || matches!(character, '.' | '+' | '-') {
+            output.push(character);
+        } else if character == '_' {
+            output.push('-');
+        } else {
+            bail!("package name '{name}' cannot be converted to an RPM package name");
+        }
+    }
+    if !output
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_alphanumeric())
+    {
+        bail!("package name '{name}' cannot be converted to an RPM package name");
+    }
+    Ok(output)
+}
+
 fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
+    package_name(&manifest.package_name)?;
     validate_spec_field(
         "[package].description",
         manifest.description.as_deref(),
@@ -98,7 +121,7 @@ fn validate_spec_field(name: &str, value: Option<&str>, required: bool) -> Resul
 pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
-    let package_name = &config.manifest.package_name;
+    let package_name = package_name(&config.manifest.package_name)?;
     let (rpm_version, rpm_release) = rpm_version_release(&config.manifest.version);
 
     let rpmbuild_dir = context.temp.join("rpmbuild");
@@ -106,7 +129,7 @@ pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
         fs::create_dir_all(rpmbuild_dir.join(dir))
             .with_context(|| format!("cannot create rpmbuild directory: {dir}"))?;
     }
-    let source_dir = rpmbuild_dir.join("SOURCES").join(package_name);
+    let source_dir = rpmbuild_dir.join("SOURCES").join(&package_name);
     fs::create_dir_all(&source_dir)?;
     let staged = staging::stage(&source_dir, config, &desktop, context.format)?;
 
@@ -245,7 +268,7 @@ fn sanitize_rpm_token(value: &str, separator: char) -> String {
 }
 
 fn find_rpm(rpms_dir: &Path, config: &BuildConfig) -> Result<PathBuf> {
-    let package_name = &config.manifest.package_name;
+    let package_name = package_name(&config.manifest.package_name)?;
     let (version, release) = rpm_version_release(&config.manifest.version);
     let prefix = format!("{package_name}-{version}-{release}");
     let mut candidates = Vec::new();
