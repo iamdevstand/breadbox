@@ -89,8 +89,67 @@ fn value(value: Option<&str>) -> Option<&str> {
     value.filter(|value| !value.trim().is_empty())
 }
 
-fn parse_version(input: &str) -> Option<(u64, u64, u64)> {
-    let core = input.split(['-', '+']).next().unwrap_or(input);
+#[derive(Debug, Clone, Eq, PartialEq)]
+struct Version {
+    core: (u64, u64, u64),
+    pre: Vec<PreRelease>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+enum PreRelease {
+    Numeric(u64),
+    Text(String),
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.core
+            .cmp(&other.core)
+            .then_with(|| match (self.pre.first(), other.pre.first()) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+                (Some(_), Some(_)) => compare_pre_release(&self.pre, &other.pre),
+            })
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn compare_pre_release(left: &[PreRelease], right: &[PreRelease]) -> Ordering {
+    for (left, right) in left.iter().zip(right) {
+        let ordering = match (left, right) {
+            (PreRelease::Numeric(left), PreRelease::Numeric(right)) => left.cmp(right),
+            (PreRelease::Numeric(_), PreRelease::Text(_)) => Ordering::Less,
+            (PreRelease::Text(_), PreRelease::Numeric(_)) => Ordering::Greater,
+            (PreRelease::Text(left), PreRelease::Text(right)) => left.cmp(right),
+        };
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+    left.len().cmp(&right.len())
+}
+
+fn parse_version(input: &str) -> Option<Version> {
+    let (without_build, build) = match input.split_once('+') {
+        Some((without_build, build)) => (without_build, Some(build)),
+        None => (input, None),
+    };
+    if let Some(build) = build
+        && !valid_identifiers(build)
+    {
+        return None;
+    }
+
+    let (core, pre) = match without_build.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (without_build, None),
+    };
     let mut parts = core.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
@@ -98,5 +157,40 @@ fn parse_version(input: &str) -> Option<(u64, u64, u64)> {
     if parts.next().is_some() {
         return None;
     }
-    Some((major, minor, patch))
+
+    let pre = match pre {
+        None => Vec::new(),
+        Some(pre) => {
+            if !valid_identifiers(pre) {
+                return None;
+            }
+            pre.split('.')
+                .map(|identifier| {
+                    if identifier.chars().all(|value| value.is_ascii_digit()) {
+                        if identifier.len() > 1 && identifier.starts_with('0') {
+                            return None;
+                        }
+                        identifier.parse().ok().map(PreRelease::Numeric)
+                    } else {
+                        Some(PreRelease::Text(identifier.to_string()))
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
+    };
+
+    Some(Version {
+        core: (major, minor, patch),
+        pre,
+    })
+}
+
+fn valid_identifiers(input: &str) -> bool {
+    !input.is_empty()
+        && input.split('.').all(|identifier| {
+            !identifier.is_empty()
+                && identifier
+                    .chars()
+                    .all(|value| value.is_ascii_alphanumeric() || value == '-')
+        })
 }
