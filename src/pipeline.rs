@@ -176,7 +176,12 @@ fn run_steps(config: &BuildConfig, report: &mut BuildReport) -> Result<()> {
             .map(|(name, _)| *name)
             .collect::<Vec<_>>()
             .join(", ");
-        bail!("build failed for {names}")
+        let details = failed
+            .iter()
+            .map(|(name, error)| format!("{name}: {error:#}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        bail!("build failed for {names}:\n{details}")
     })();
 
     if config.keep_temp || format_failed {
