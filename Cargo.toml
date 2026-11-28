@@ -11,6 +11,7 @@ documentation = "https://breadbox.iamdevstand.com/"
 readme = "README.md"
 categories = ["development-tools", "command-line-utilities"]
 keywords = ["packaging", "desktop", "linux", "deb", "rpm"]
+include = ["Cargo.lock", "LICENSE", "README.md", "src/**/*"]
 
 [dependencies]
 anstream = "1"
