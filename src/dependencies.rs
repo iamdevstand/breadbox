@@ -177,7 +177,7 @@ pub fn require(root: &Path, dependencies: &[Dependency]) -> Result<()> {
     }
 
     bail!(
-        "missing host dependencies:\n{}\nrun `breadbox doctor` to check host dependencies",
+        "missing host dependencies:\n{}\nrun `breadbox doctor --format <formats>` with the same selected formats",
         format_missing(&missing)
     )
 }
