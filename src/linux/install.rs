@@ -11,8 +11,7 @@ use crate::install::{
     resolve_format_filter, resolve_source, validate_source,
 };
 
-pub(crate) static TARGET: InstallTarget =
-    InstallTarget::new("linux", validate_base, validate_destination);
+pub(crate) static TARGET: InstallTarget = InstallTarget::new("linux", validate_destination);
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -39,7 +38,6 @@ pub struct InstallFile {
     pub destination: String,
     #[serde(default)]
     pub recursive: bool,
-    pub base: Option<String>,
     #[serde(default)]
     pub role: FileRole,
     pub mode: Option<String>,
@@ -62,8 +60,6 @@ impl InstallFiles {
     pub fn validate(&self) -> Result<()> {
         for (id, file) in &self.files {
             validate_source(id, &file.source)?;
-            TARGET.validate_base(file.base.as_deref(), id)?;
-            TARGET.validate_destination(&file.destination, id)?;
             let mode = resolve_mode(file.mode.as_deref(), id)?;
             if mode.is_some() && file.recursive {
                 bail!("install file '{id}' cannot set mode when recursive");
@@ -90,7 +86,6 @@ pub fn resolve_files(
         }
 
         let source = resolve_source(root, &file.source, id)?;
-        target.validate_base(file.base.as_deref(), id)?;
         let destination = resolve_destination(target, &file.destination, id)?;
         let recursive = detect_recursive(&source, id, file.recursive)?;
         let mode = resolve_mode(file.mode.as_deref(), id)?;
@@ -135,16 +130,6 @@ pub fn copy_install_file(destination: &Path, file: &ResolvedInstallFile) -> Resu
         }
     }
     Ok(copied)
-}
-
-fn validate_base(base: Option<&str>, id: &str) -> Result<()> {
-    if !base.is_none_or(|value| value.trim() == "app") {
-        bail!(
-            "install file '{id}' sets base='{}' but [install.linux.files] only supports base='app'",
-            base.unwrap_or_default()
-        );
-    }
-    Ok(())
 }
 
 fn validate_destination(destination: &str, id: &str) -> Result<()> {

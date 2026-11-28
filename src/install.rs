@@ -11,29 +11,22 @@ use crate::formats::Format;
 #[derive(Debug, Clone, Copy)]
 pub struct InstallTarget {
     key: &'static str,
-    validate_base: fn(Option<&str>, &str) -> Result<()>,
     validate_destination: fn(&str, &str) -> Result<()>,
 }
 
 impl InstallTarget {
     pub const fn new(
         key: &'static str,
-        validate_base: fn(Option<&str>, &str) -> Result<()>,
         validate_destination: fn(&str, &str) -> Result<()>,
     ) -> Self {
         Self {
             key,
-            validate_base,
             validate_destination,
         }
     }
 
     pub fn key(self) -> &'static str {
         self.key
-    }
-
-    pub(crate) fn validate_base(self, base: Option<&str>, id: &str) -> Result<()> {
-        (self.validate_base)(base, id)
     }
 
     pub(crate) fn validate_destination(self, destination: &str, id: &str) -> Result<()> {
