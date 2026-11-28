@@ -75,9 +75,6 @@ impl BuildArgs {
         if cancel::requested() {
             std::process::exit(130);
         }
-        if result.is_err() {
-            std::process::exit(1);
-        }
         result
     }
 }
