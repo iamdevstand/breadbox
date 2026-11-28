@@ -215,19 +215,28 @@ fn file_entries(root: &Path, staged: &staging::StagedPaths) -> Vec<String> {
             .strip_prefix(root)
             .unwrap_or(&file.destination);
         let unix = Path::new("/").join(relative).to_string_lossy().into_owned();
+        let pattern = rpm_file_pattern(&unix);
         let entry = match file.role {
-            FileRole::License | FileRole::Copyright => format!("%license {unix}"),
-            FileRole::Doc => format!("%doc {unix}"),
-            FileRole::Config => format!("%config(noreplace) {unix}"),
+            FileRole::License | FileRole::Copyright => format!("%license {pattern}"),
+            FileRole::Doc => format!("%doc {pattern}"),
+            FileRole::Config => format!("%config(noreplace) {pattern}"),
             FileRole::Data if unix.starts_with("/usr/share/licenses/") => {
-                format!("%license {unix}")
+                format!("%license {pattern}")
             }
-            FileRole::Data => unix,
+            FileRole::Data => pattern,
         };
         entries.push(entry);
     }
     entries.sort();
     entries
+}
+
+fn rpm_file_pattern(path: &str) -> String {
+    let escaped = path
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    format!("\"{escaped}\"")
 }
 
 fn rpm_version_release(version: &str) -> (String, String) {
