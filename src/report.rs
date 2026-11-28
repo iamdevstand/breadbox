@@ -90,30 +90,15 @@ impl StepRow {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum TempNoteKind {
-    Kept,
-    Preserved,
-}
-
-impl TempNoteKind {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Kept => "kept",
-            Self::Preserved => "preserved",
-        }
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct TempNote {
-    kind: TempNoteKind,
+    reason: &'static str,
     path: PathBuf,
 }
 
 impl TempNote {
-    pub(crate) fn label(&self) -> &'static str {
-        self.kind.label()
+    pub(crate) fn reason(&self) -> &'static str {
+        self.reason
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -209,16 +194,9 @@ impl BuildReport {
         row.detail = Some(StepDetail::Artifact(path.to_path_buf()));
     }
 
-    pub(crate) fn temp_kept(&mut self, path: &Path) {
+    pub(crate) fn temp_retained(&mut self, path: &Path, reason: &'static str) {
         self.temp = Some(TempNote {
-            kind: TempNoteKind::Kept,
-            path: path.to_path_buf(),
-        });
-    }
-
-    pub(crate) fn temp_preserved(&mut self, path: &Path) {
-        self.temp = Some(TempNote {
-            kind: TempNoteKind::Preserved,
+            reason,
             path: path.to_path_buf(),
         });
     }

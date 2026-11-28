@@ -139,8 +139,8 @@ pub(crate) fn build_summary(report: &BuildReport, outcome: BuildOutcome, config:
 
     if let Some(temp) = report.temp() {
         anstream::println!(
-            "{MUTED}temp {}: {}{MUTED:#}",
-            temp.label(),
+            "{MUTED}temp kept ({}): {}{MUTED:#}",
+            temp.reason(),
             temp.path().display()
         );
     }
@@ -236,6 +236,7 @@ pub(crate) fn config_summary(config: &BuildConfig, mode: ConfigSummaryMode) {
     field("profile", &config.profile);
     field("locked", if config.locked { "yes" } else { "no" });
     field("tests", config.test_mode);
+    field("keep-temp", if config.keep_temp { "yes" } else { "no" });
 }
 
 pub(crate) fn info_header() {
@@ -243,11 +244,11 @@ pub(crate) fn info_header() {
 }
 
 pub(crate) fn field(label: &str, value: impl Display) {
-    anstream::println!("  {MUTED}{label:<7}{MUTED:#}  {value}");
+    anstream::println!("  {MUTED}{label:<9}{MUTED:#}  {value}");
 }
 
 pub(crate) fn error_field(label: &str, value: impl Display) {
-    anstream::eprintln!("  {MUTED}{label:<7}{MUTED:#}  {value}");
+    anstream::eprintln!("  {MUTED}{label:<9}{MUTED:#}  {value}");
 }
 
 pub(crate) fn note(message: &str) {

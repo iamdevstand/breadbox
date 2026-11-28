@@ -1,3 +1,5 @@
+use std::error::Error as StdError;
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
@@ -21,6 +23,23 @@ pub(crate) fn abort_if_requested() -> Result<()> {
     }
 }
 
+#[derive(Debug)]
+struct Interrupted;
+
+impl fmt::Display for Interrupted {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("interrupted")
+    }
+}
+
+impl StdError for Interrupted {}
+
 pub(crate) fn interrupted() -> anyhow::Error {
-    anyhow::anyhow!("interrupted")
+    anyhow::Error::new(Interrupted)
+}
+
+pub(crate) fn is_interrupted(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.downcast_ref::<Interrupted>().is_some())
 }

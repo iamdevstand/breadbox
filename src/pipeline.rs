@@ -50,7 +50,7 @@ impl TempDir {
         &self.path
     }
 
-    fn keep(mut self) -> PathBuf {
+    fn into_path(mut self) -> PathBuf {
         self.keep = true;
         self.path.clone()
     }
@@ -62,13 +62,6 @@ impl Drop for TempDir {
             let _ = fs::remove_dir_all(&self.path);
         }
     }
-}
-
-#[derive(Clone, Copy)]
-enum TempDisposition {
-    Clean,
-    Keep,
-    Preserve,
 }
 
 pub fn run(config: &BuildConfig) -> Result<()> {
@@ -137,24 +130,17 @@ fn run_steps(config: &BuildConfig, report: &mut BuildReport) -> Result<()> {
 
     let temp = TempDir::new()?;
     let temp_path = temp.path().to_path_buf();
-    let mut disposition = TempDisposition::Clean;
+    let mut format_failed = false;
 
     let result = (|| {
         if cancel::requested() {
-            disposition = TempDisposition::Keep;
             return Err(cancel::interrupted());
         }
-        if let Err(error) = components::prepare(config, &temp_path) {
-            if config.keep_temp {
-                disposition = TempDisposition::Keep;
-            }
-            return Err(error);
-        }
+        components::prepare(config, &temp_path)?;
 
         let mut failed = Vec::new();
         for format in &config.formats {
             if cancel::requested() {
-                disposition = TempDisposition::Keep;
                 return Err(cancel::interrupted());
             }
 
@@ -169,25 +155,22 @@ fn run_steps(config: &BuildConfig, report: &mut BuildReport) -> Result<()> {
             match result {
                 Ok(path) => report.artifact(format.name(), &path),
                 Err(error) => {
-                    if cancel::requested() {
-                        disposition = TempDisposition::Keep;
+                    if cancel::is_interrupted(&error) {
                         return Err(error);
                     }
+                    format_failed = true;
                     failed.push((format.name(), error));
                 }
             }
         }
 
         if cancel::requested() {
-            disposition = TempDisposition::Keep;
             return Err(cancel::interrupted());
         }
         if failed.is_empty() {
-            disposition = TempDisposition::Keep;
             return Ok(());
         }
 
-        disposition = TempDisposition::Preserve;
         let names = failed
             .iter()
             .map(|(name, _)| *name)
@@ -196,27 +179,16 @@ fn run_steps(config: &BuildConfig, report: &mut BuildReport) -> Result<()> {
         bail!("build failed for {names}")
     })();
 
-    finish_temp(temp, config, report, disposition);
-    result
-}
-
-fn finish_temp(
-    temp: TempDir,
-    config: &BuildConfig,
-    report: &mut BuildReport,
-    disposition: TempDisposition,
-) {
-    match disposition {
-        TempDisposition::Keep if config.keep_temp => {
-            let kept = temp.keep();
-            report.temp_kept(&kept);
-        }
-        TempDisposition::Preserve => {
-            let kept = temp.keep();
-            report.temp_preserved(&kept);
-        }
-        _ => {}
+    if config.keep_temp || format_failed {
+        let reason = if format_failed {
+            "format failure"
+        } else {
+            "--keep-temp"
+        };
+        let kept = temp.into_path();
+        report.temp_retained(&kept, reason);
     }
+    result
 }
 
 fn short_error(error: &anyhow::Error) -> String {
@@ -311,14 +283,19 @@ where
     let result = action();
     let elapsed = started.elapsed();
     output::step_finish(id, elapsed);
-    if cancel::requested() {
-        report.cancel(id, elapsed);
-        return result.and_then(|_| Err(cancel::interrupted()));
-    }
+    let canceled = cancel::requested();
     match result {
+        Ok(_) if canceled => {
+            report.cancel(id, elapsed);
+            Err(cancel::interrupted())
+        }
         Ok(value) => {
             report.succeed(id, elapsed);
             Ok(value)
+        }
+        Err(error) if canceled && cancel::is_interrupted(&error) => {
+            report.cancel(id, elapsed);
+            Err(error)
         }
         Err(error) => {
             report.fail(id, elapsed, short_error(&error));
