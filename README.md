@@ -54,12 +54,10 @@ In an existing Rust project:
 
 ```sh
 breadbox init
-breadbox doctor
-breadbox build
+breadbox doctor --format raw
+breadbox build --format raw
 ```
 
-`breadbox init` writes `breadbox.toml` when none exists and pins `breadbox-version`. Fill in the required fields before building. `breadbox build` writes artifacts to `dist/` by default.
+`breadbox init` writes `breadbox.toml` when none exists and pins `breadbox-version`. Fill in the required fields before building. `breadbox build --format raw` writes a binary-only artifact to `dist/` by default.
 
-Use `breadbox build --format raw` for a binary-only build. Use `breadbox doctor --format <format>` to check host dependencies for a specific format.
-
-Run `breadbox build --help` and `breadbox init --help` for all options.
+`--format` is required for `build` and `doctor`. It accepts one or more comma-separated formats. Run `breadbox build --help` and `breadbox init --help` for all options.
