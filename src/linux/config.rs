@@ -5,6 +5,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::config::BreadboxConfig;
+use crate::linux::desktop::{self, DesktopValue};
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -19,10 +20,12 @@ pub struct LinuxConfig {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct DesktopConfig {
-    pub template: Option<String>,
     #[serde(flatten)]
-    pub extra: BTreeMap<String, String>,
+    pub entries: BTreeMap<String, DesktopValue>,
+    #[serde(default)]
+    pub actions: BTreeMap<String, BTreeMap<String, DesktopValue>>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,14 +36,7 @@ pub struct ResolvedIcon {
 }
 
 pub fn validate(config: &BreadboxConfig, root: &Path) -> Result<()> {
-    if let Some(template) = config.linux.desktop_template_path(root)
-        && !template.is_file()
-    {
-        bail!(
-            "linux.desktop.template does not exist: {}",
-            template.display()
-        );
-    }
+    desktop::validate_config(&config.linux.desktop)?;
     config.linux.identifier()?;
     config.linux.categories()?;
     config.linux.description_long()?;
@@ -96,14 +92,6 @@ impl LinuxConfig {
             .filter_map(|icon| icon_area(&icon.size).map(|area| (area, icon)))
             .max_by_key(|(area, _)| *area)
             .map(|(_, icon)| icon)
-    }
-
-    pub fn desktop_template_path(&self, root: &Path) -> Option<PathBuf> {
-        let template = self.desktop.template.as_deref()?.trim();
-        if template.is_empty() {
-            return None;
-        }
-        Some(resolve_path(root, template))
     }
 }
 

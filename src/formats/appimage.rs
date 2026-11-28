@@ -48,7 +48,7 @@ fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
     }
     let preferred = linux::config::LinuxConfig::preferred_icon(&icons)
         .context("appimage requires a usable linux.icons entry")?;
-    let icon = linux::desktop::icon_value(config, root)?
+    let icon = linux::desktop::configured_icon(config)?
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .context("desktop entry must contain a non-empty Icon value for appimage builds")?;
@@ -59,7 +59,11 @@ fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
 fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
-    let desktop_icon = desktop_icon_value(&desktop)?;
+    let desktop_icon = desktop
+        .icon
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .context("desktop entry must contain a non-empty Icon value for appimage builds")?;
     let identifier = config.breadbox.linux.identifier()?;
     let arch = appimage_arch(config.arch);
 
@@ -68,7 +72,7 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
         .join(format!("{}.AppDir", config.manifest.package_name));
     fs::create_dir_all(&appdir)
         .with_context(|| format!("cannot create directory: {}", appdir.display()))?;
-    let staged = staging::stage(&appdir, config, &desktop, context.format)?;
+    let staged = staging::stage(&appdir, config, &desktop.contents, context.format)?;
 
     let top_desktop = appdir.join(format!("{identifier}.desktop"));
     fs::copy(&staged.desktop, &top_desktop)
@@ -243,15 +247,6 @@ fn cache_linuxdeploy(source: &Path, destination: &Path) -> Result<()> {
         let _ = fs::remove_file(&temporary);
     }
     result
-}
-
-fn desktop_icon_value(desktop: &str) -> Result<&str> {
-    desktop
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("Icon="))
-        .map(str::trim)
-        .find(|value| !value.is_empty())
-        .with_context(|| "desktop entry must contain a non-empty Icon value for appimage builds")
 }
 
 fn root_icon_filename(icon: &str, extension: &str) -> Result<String> {

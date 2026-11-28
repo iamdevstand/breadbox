@@ -139,7 +139,7 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
         .with_context(|| format!("cannot write {}", debian_dir.join("control").display()))?;
 
     let desktop = crate::linux::desktop::generate(config)?;
-    let staged = staging::stage(&stage, config, &desktop, context.format)?;
+    let staged = staging::stage(&stage, config, &desktop.contents, context.format)?;
     let deb_settings = deb_config(&config.breadbox.formats)?;
     let extra_depends = deb_settings.extra_depends();
     let depends = if deb_settings.shlibdeps {

@@ -142,7 +142,7 @@ pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
     fs::create_dir_all(&artifact_dir)
         .with_context(|| format!("cannot create directory: {}", artifact_dir.display()))?;
 
-    let staged = staging::stage(&stage_dir, config, &desktop, context.format)?;
+    let staged = staging::stage(&stage_dir, config, &desktop.contents, context.format)?;
     let pkgbuild = pkgbuild(config, &stage_dir, &staged, &name, &version, arch)?;
     let pkgbuild_path = work_dir.join("PKGBUILD");
     fs::write(&pkgbuild_path, pkgbuild)

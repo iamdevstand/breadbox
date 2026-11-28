@@ -9,6 +9,7 @@ use serde::Deserialize;
 use crate::build_config::BuildConfig;
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
+use crate::linux::desktop::DesktopEntries;
 use crate::linux::staging::StagedInstallFile;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -39,7 +40,9 @@ pub(crate) trait Component: Sync {
         Ok(())
     }
 
-    fn desktop_entries(&self, _config: &BuildConfig, _apply: &mut dyn FnMut(&str, &str)) {}
+    fn desktop_entries(&self, _config: &BuildConfig, _entries: &mut DesktopEntries) -> Result<()> {
+        Ok(())
+    }
 }
 
 static COMPONENTS: &[&dyn Component] = &[
@@ -77,10 +80,11 @@ pub(crate) fn stage_linux(
     Ok(())
 }
 
-pub(crate) fn desktop_entries(config: &BuildConfig, apply: &mut dyn FnMut(&str, &str)) {
+pub(crate) fn desktop_entries(config: &BuildConfig, entries: &mut DesktopEntries) -> Result<()> {
     for component in COMPONENTS {
         if component.enabled(config) {
-            component.desktop_entries(config, apply);
+            component.desktop_entries(config, entries)?;
         }
     }
+    Ok(())
 }
