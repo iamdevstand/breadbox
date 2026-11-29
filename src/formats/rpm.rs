@@ -153,7 +153,6 @@ pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
     spec.extend([
         format!("Release:    {rpm_release}%{{?dist}}"),
         format!("Summary:    {description}"),
-        "Group:      Applications/Internet".to_string(),
         format!("License:    {license_name}"),
         format!("BuildArch:  {}", rpm_arch(config.arch)),
     ]);
