@@ -20,6 +20,12 @@ Check that it is on your PATH:
 breadbox --version
 ```
 
+If you want to try the most recent changes you can also install directly from git.
+
+```sh
+cargo install --locked --git "https://github.com/iamdevstand/breadbox"
+```
+
 ## Shell completions
 
 Install completions for your shell into the standard user directory:
