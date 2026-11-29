@@ -22,15 +22,6 @@ pub struct DesktopFile {
 }
 
 pub(crate) fn validate_config(config: &DesktopConfig) -> Result<()> {
-    if config
-        .entries
-        .keys()
-        .any(|key| key.eq_ignore_ascii_case("template"))
-    {
-        bail!(
-            "linux.desktop.template was removed; write desktop keys directly under [linux.desktop]"
-        );
-    }
     validate_values(&config.entries)?;
     for (id, values) in &config.actions {
         validate_action_id(id)?;
