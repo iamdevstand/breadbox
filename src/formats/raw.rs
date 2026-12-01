@@ -38,7 +38,7 @@ fn raw_config(breadbox: &BreadboxConfig) -> Result<Config> {
     Ok(breadbox.formats.section("raw")?.unwrap_or_default())
 }
 
-pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
+fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let manifest = &config.manifest;
 

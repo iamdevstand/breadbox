@@ -49,7 +49,7 @@ pub(super) static FORMAT: Format = Format {
     config_dependencies: no_config_dependencies,
 };
 
-pub(crate) fn package_name(name: &str) -> Result<String> {
+fn package_name(name: &str) -> Result<String> {
     util::sanitize_package_name(
         name,
         |character| matches!(character, '.' | '+' | '-'),
@@ -95,7 +95,7 @@ fn rpm_config(breadbox: &BreadboxConfig) -> Result<Config> {
     Ok(breadbox.formats.section("rpm")?.unwrap_or_default())
 }
 
-pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
+fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
     let package_name = package_name(&config.manifest.package_name)?;

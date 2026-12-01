@@ -13,11 +13,11 @@ use crate::install::InstallTarget;
 use crate::pipeline::BuildContext;
 
 mod appimage;
-pub mod config;
+pub(crate) mod config;
 pub(crate) mod deb;
 pub(crate) mod pkg;
 mod raw;
-pub(crate) mod rpm;
+mod rpm;
 mod util;
 
 static FORMATS: &[Format] = &[
@@ -52,7 +52,7 @@ pub struct Format {
 }
 
 impl Format {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         self.name
     }
 

@@ -116,7 +116,7 @@ fn config_dependencies(format_configs: &FormatsConfig) -> Result<&'static [Depen
     }
 }
 
-pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
+fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
     let name = package_name(&config.manifest.package_name)?;
