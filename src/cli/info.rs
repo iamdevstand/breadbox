@@ -3,7 +3,11 @@ use std::path::Path;
 use anyhow::Result;
 use clap::Args as ClapArgs;
 
-use crate::{cli::PathArgs, output, project::ProjectSnapshot};
+use crate::{
+    cli::PathArgs,
+    dependencies, output,
+    project::{ProjectSnapshot, resolve_project_root},
+};
 
 #[derive(ClapArgs, Debug)]
 pub struct InfoArgs {
@@ -23,6 +27,8 @@ impl InfoArgs {
 }
 
 fn run(paths: &PathArgs, profile: &str) -> Result<()> {
+    let project_root = resolve_project_root(paths)?;
+    dependencies::require(&project_root, &[dependencies::CARGO])?;
     let snapshot = ProjectSnapshot::resolve(paths, profile, None)?;
     let config = snapshot.breadbox_config()?;
 
