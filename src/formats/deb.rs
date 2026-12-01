@@ -31,6 +31,7 @@ const SHLIBDEPS_STAGING_WARNING: &str =
 struct Config {
     extra_depends: Vec<String>,
     shlibdeps: bool,
+    section: Option<String>,
 }
 
 impl Default for Config {
@@ -38,17 +39,30 @@ impl Default for Config {
         Self {
             extra_depends: Vec::new(),
             shlibdeps: true,
+            section: None,
         }
     }
 }
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        validate_dependency_clauses(&self.extra_depends, "formats.deb.extra-depends")
+        validate_dependency_clauses(&self.extra_depends, "formats.deb.extra-depends")?;
+        validate_field("formats.deb.section", self.section.as_deref(), false)?;
+        if let Some(section) = self.section() {
+            validate_section(section)?;
+        }
+        Ok(())
     }
 
     fn extra_depends(&self) -> Vec<&str> {
         normalized_list(&self.extra_depends)
+    }
+
+    fn section(&self) -> Option<&str> {
+        self.section
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
     }
 }
 
@@ -149,7 +163,7 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
     } else {
         join_dependencies(&[], &extra_depends)
     };
-    let control = control_contents(config, &stage, depends.as_deref())?;
+    let control = control_contents(config, &stage, depends.as_deref(), deb_settings.section())?;
     let control_dir = stage.join("DEBIAN");
     fs::create_dir_all(&control_dir)
         .with_context(|| format!("cannot create directory: {}", control_dir.display()))?;
@@ -180,7 +194,12 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
     Ok(destination)
 }
 
-fn control_contents(config: &BuildConfig, stage: &Path, depends: Option<&str>) -> Result<String> {
+fn control_contents(
+    config: &BuildConfig,
+    stage: &Path,
+    depends: Option<&str>,
+    section: Option<&str>,
+) -> Result<String> {
     let description = config
         .manifest
         .description
@@ -209,8 +228,10 @@ fn control_contents(config: &BuildConfig, stage: &Path, depends: Option<&str>) -
         format!("Architecture: {}", deb_arch(config.arch)),
         format!("Maintainer: {maintainer}"),
         format!("Installed-Size: {}", directory_size_kib(stage)?),
-        "Section: utils".to_string(),
     ];
+    if let Some(section) = section {
+        lines.push(format!("Section: {section}"));
+    }
     if let Some(depends) = depends.filter(|value| !value.is_empty()) {
         lines.push(format!("Depends: {depends}"));
     }
@@ -394,6 +415,26 @@ fn validate_field(name: &str, value: Option<&str>, required: bool) -> Result<()>
         None => {}
     }
     Ok(())
+}
+
+fn validate_section(section: &str) -> Result<()> {
+    let mut parts = section.split('/');
+    let first = parts.next().unwrap_or_default();
+    let second = parts.next();
+    let valid = parts.next().is_none()
+        && valid_section_part(first)
+        && second.is_none_or(valid_section_part);
+    if !valid {
+        bail!("formats.deb.section must be a Debian section name or area/section in deb builds");
+    }
+    Ok(())
+}
+
+fn valid_section_part(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+        })
 }
 
 fn validate_dependency_clauses(values: &[String], label: &str) -> Result<()> {
