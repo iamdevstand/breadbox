@@ -16,6 +16,8 @@ use self::{
     init::InitArgs,
 };
 
+const GLOBAL_OPTIONS_HEADING: &str = "Global options";
+
 #[derive(ClapArgs, Debug, Clone, Default)]
 pub struct PathArgs {
     #[arg(
@@ -24,6 +26,7 @@ pub struct PathArgs {
         value_name = "PATH",
         global = true,
         value_hint = ValueHint::DirPath,
+        help_heading = GLOBAL_OPTIONS_HEADING,
         help = "Project root (default: current directory)"
     )]
     pub project_root: Option<PathBuf>,
@@ -33,6 +36,7 @@ pub struct PathArgs {
         value_name = "PATH",
         global = true,
         value_hint = ValueHint::FilePath,
+        help_heading = GLOBAL_OPTIONS_HEADING,
         help = "Cargo manifest (default: Cargo.toml in the project root)"
     )]
     pub manifest_path: Option<PathBuf>,
@@ -42,12 +46,14 @@ pub struct PathArgs {
         value_name = "PATH",
         global = true,
         value_hint = ValueHint::FilePath,
-        help = "Breadbox config (optional; default: breadbox.toml in the project root)"
+        help_heading = GLOBAL_OPTIONS_HEADING,
+        help = "Breadbox config (default: breadbox.toml in the project root if present)"
     )]
     pub config_path: Option<PathBuf>,
 }
 
 #[derive(ClapArgs, Debug, Clone)]
+#[command(after_help = crate::formats::host_formats_help())]
 pub(crate) struct FormatArgs {
     #[arg(
         short = 'f',
@@ -56,7 +62,8 @@ pub(crate) struct FormatArgs {
         num_args = 1..,
         value_name = "FORMAT",
         value_enum,
-        help = "Required format to build or check, repeatable or comma-separated"
+        required = true,
+        help = "Format to build or check, repeatable or comma-separated"
     )]
     pub(crate) formats: Vec<Format>,
 }
@@ -69,7 +76,7 @@ pub enum Command {
     Doctor(DoctorArgs),
     #[command(about = "Print resolved project metadata and paths")]
     Info(InfoArgs),
-    #[command(about = "Create breadbox.toml")]
+    #[command(about = "Create or update breadbox.toml")]
     Init(InitArgs),
     #[command(about = "Generate shell completion scripts")]
     Completions(CompletionsArgs),
@@ -79,7 +86,9 @@ pub enum Command {
 #[command(
     name = "breadbox",
     version,
-    about = "Package Rust desktop applications"
+    about = "Package Rust desktop applications",
+    propagate_version = true,
+    arg_required_else_help = true
 )]
 pub struct Args {
     #[command(flatten)]

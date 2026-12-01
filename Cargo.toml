@@ -26,6 +26,9 @@ clap = { version = "4", default-features = false, features = [
   "help",
   "usage",
   "error-context",
+  "suggestions",
+  "color",
+  "wrap_help",
 ] }
 clap_complete = "4"
 toml = { version = "0.8", default-features = false, features = ["parse"] }

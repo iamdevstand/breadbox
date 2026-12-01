@@ -50,6 +50,7 @@ impl Config {
 
 pub(super) static FORMAT: Format = Format {
     name: "pkg",
+    description: "Build an Arch Linux package",
     hosts: &["linux"],
     capabilities: &[linux::LINUX_PACKAGE],
     install_targets: &[linux_install::TARGET],

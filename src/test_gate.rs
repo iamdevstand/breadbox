@@ -7,9 +7,12 @@ use serde::Deserialize;
 #[serde(rename_all = "kebab-case")]
 #[value(rename_all = "kebab-case")]
 pub(crate) enum TestMode {
+    /// Do not run tests before packaging.
     #[default]
     Off,
+    /// Warn when tests fail but continue packaging.
     Warn,
+    /// Stop packaging when tests fail.
     Block,
 }
 

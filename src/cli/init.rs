@@ -10,7 +10,7 @@ use crate::project::{resolve_path, resolve_project_root};
 
 #[derive(ClapArgs, Debug)]
 pub struct InitArgs {
-    #[arg(long, help = "Reset existing breadbox.toml to a versioned config")]
+    #[arg(long, help = "Reset an existing config to a versioned config")]
     pub force_config: bool,
 
     #[arg(

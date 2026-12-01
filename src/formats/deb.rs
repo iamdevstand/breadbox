@@ -54,6 +54,7 @@ impl Config {
 
 pub(super) static FORMAT: Format = Format {
     name: "deb",
+    description: "Build a Debian package",
     hosts: &["linux"],
     capabilities: &[linux::LINUX_PACKAGE],
     install_targets: &[linux_install::TARGET],

@@ -22,6 +22,7 @@ const LINUXDEPLOY_RELEASE: &str = "1-alpha-20251107-1";
 
 pub(super) static FORMAT: Format = Format {
     name: "appimage",
+    description: "Build a Linux AppImage bundle",
     hosts: &["linux"],
     capabilities: &[linux::LINUX_PACKAGE],
     install_targets: &[install::TARGET],

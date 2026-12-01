@@ -39,6 +39,7 @@ impl Capability {
 #[derive(Clone, Copy)]
 pub struct Format {
     name: &'static str,
+    description: &'static str,
     hosts: &'static [&'static str],
     capabilities: &'static [Capability],
     install_targets: &'static [InstallTarget],
@@ -149,7 +150,7 @@ impl ValueEnum for Format {
     }
 
     fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.name))
+        Some(clap::builder::PossibleValue::new(self.name).help(self.description))
     }
 
     fn from_str(input: &str, ignore_case: bool) -> std::result::Result<Self, String> {
@@ -205,6 +206,15 @@ pub(crate) fn host_supported_formats() -> Vec<Format> {
         .copied()
         .filter(|format| format.supports_host())
         .collect()
+}
+
+pub(crate) fn host_formats_help() -> String {
+    let formats = host_supported_formats()
+        .iter()
+        .map(|format| format.name())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("Formats supported on this host: {formats}")
 }
 
 pub(crate) fn install_targets(formats: &[Format]) -> Vec<InstallTarget> {

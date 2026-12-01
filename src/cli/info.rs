@@ -15,6 +15,7 @@ pub struct InfoArgs {
         long = "profile",
         value_name = "NAME",
         default_value = "release",
+        value_parser = clap::builder::NonEmptyStringValueParser::new(),
         help = "Cargo profile used for the binary path"
     )]
     pub profile: String,

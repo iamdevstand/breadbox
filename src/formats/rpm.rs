@@ -38,6 +38,7 @@ impl Config {
 
 pub(super) static FORMAT: Format = Format {
     name: "rpm",
+    description: "Build an RPM package",
     hosts: &["linux"],
     capabilities: &[linux::LINUX_PACKAGE],
     install_targets: &[linux_install::TARGET],

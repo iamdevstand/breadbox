@@ -14,6 +14,7 @@ struct Config {}
 
 pub(super) static FORMAT: Format = Format {
     name: "raw",
+    description: "Build the binary without packaging",
     hosts: &[],
     capabilities: &[],
     install_targets: &[],

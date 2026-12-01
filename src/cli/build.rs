@@ -17,7 +17,7 @@ pub struct BuildArgs {
         long = "out-dir",
         value_name = "PATH",
         value_hint = ValueHint::DirPath,
-        help = "Output directory"
+        help = "Output directory (default: dist in the project root)"
     )]
     pub out_dir: Option<PathBuf>,
 
@@ -25,6 +25,7 @@ pub struct BuildArgs {
         long = "profile",
         value_name = "NAME",
         default_value = "release",
+        value_parser = clap::builder::NonEmptyStringValueParser::new(),
         help = "Cargo profile used for the application binary"
     )]
     pub profile: String,
@@ -42,7 +43,7 @@ pub struct BuildArgs {
         long = "tests",
         value_name = "MODE",
         value_enum,
-        help = "Override the configured cargo test gate (default: off)"
+        help = "Override the configured cargo test gate"
     )]
     pub tests: Option<TestMode>,
 
