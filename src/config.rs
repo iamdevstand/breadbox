@@ -20,7 +20,7 @@ pub struct BreadboxConfig {
     pub linux: LinuxConfig,
     pub install: InstallConfig,
     pub formats: FormatsConfig,
-    pub tests: Option<TestConfig>,
+    pub tests: TestConfig,
 }
 
 impl BreadboxConfig {

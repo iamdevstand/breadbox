@@ -48,13 +48,7 @@ impl BuildConfig {
         let snapshot = ProjectSnapshot::resolve(paths, &profile, out_dir)?;
         crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let breadbox = snapshot.breadbox_config()?;
-        let test_mode = test_mode.unwrap_or_else(|| {
-            breadbox
-                .tests
-                .as_ref()
-                .map(|tests| tests.mode)
-                .unwrap_or(TestMode::Off)
-        });
+        let test_mode = test_mode.unwrap_or(breadbox.tests.mode);
         let install =
             ResolvedInstall::resolve(&breadbox.install, &formats, &resolved_paths.project_root)?;
         breadbox.validate(&formats, &resolved_paths.project_root)?;
