@@ -223,7 +223,7 @@ pub(crate) fn config_summary(config: &BuildConfig, mode: ConfigSummaryMode) {
         .iter()
         .map(|format| format.name())
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(", ");
     let heading = match mode {
         ConfigSummaryMode::Build => "build config",
         ConfigSummaryMode::DryRun => "dry run",

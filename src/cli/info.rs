@@ -53,7 +53,10 @@ fn run(paths: &PathArgs, profile: &str) -> Result<()> {
     );
     output::field("arch", snapshot.arch.as_str());
     output::field("profile", profile);
-    output::field("formats", display_formats());
+    output::field(
+        "formats",
+        format!("host-supported: {}", display_host_formats()),
+    );
     output::field("root", snapshot.paths.project_root.display());
     output::field("manifest", snapshot.paths.manifest_path.display());
     output::field(
@@ -89,7 +92,7 @@ fn display_list<T: AsRef<str>>(values: &[T]) -> String {
     }
 }
 
-fn display_formats() -> String {
+fn display_host_formats() -> String {
     let mut names = crate::formats::host_supported_formats()
         .iter()
         .map(|format| format.name())

@@ -36,7 +36,8 @@ pub(crate) fn resolve_project_root(paths: &PathArgs) -> Result<PathBuf> {
         .project_root
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
-    canonicalize_path(&root).with_context(|| "cannot resolve project root")
+    canonicalize_path(&root)
+        .with_context(|| format!("cannot resolve project root: {}", root.display()))
 }
 
 pub(crate) fn resolve_path(root: &Path, path: &Path) -> PathBuf {
