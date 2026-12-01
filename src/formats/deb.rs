@@ -14,6 +14,7 @@ use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
 use crate::formats::Format;
 use crate::formats::config::FormatsConfig;
+use crate::formats::util;
 use crate::linux::install::FileRole;
 use crate::linux::{self, install as linux_install, staging};
 use crate::output;
@@ -46,8 +47,8 @@ impl Default for Config {
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        validate_dependency_clauses(&self.extra_depends, "formats.deb.extra-depends")?;
-        validate_field("formats.deb.section", self.section.as_deref(), false)?;
+        util::validate_dependency_clauses(&self.extra_depends, "formats.deb.extra-depends")?;
+        util::validate_control_field("formats.deb.section", self.section.as_deref(), false, "deb")?;
         if let Some(section) = self.section() {
             validate_section(section)?;
         }
@@ -55,7 +56,7 @@ impl Config {
     }
 
     fn extra_depends(&self) -> Vec<&str> {
-        normalized_list(&self.extra_depends)
+        util::normalized_list(&self.extra_depends)
     }
 
     fn section(&self) -> Option<&str> {
@@ -80,46 +81,36 @@ pub(super) static FORMAT: Format = Format {
 };
 
 pub(crate) fn package_name(name: &str) -> Result<String> {
-    let mut output = String::new();
-    for character in name.chars() {
-        let character = character.to_ascii_lowercase();
-        if character.is_ascii_alphanumeric() || matches!(character, '.' | '+' | '-') {
-            output.push(character);
-        } else if character == '_' {
-            output.push('-');
-        } else {
-            bail!("package name '{name}' cannot be converted to a Debian package name");
-        }
-    }
-    if !output
-        .chars()
-        .next()
-        .is_some_and(|character| character.is_ascii_alphanumeric())
-    {
-        bail!("package name '{name}' cannot be converted to a Debian package name");
-    }
-    if output.chars().count() < 2 {
-        bail!("package name '{name}' must be at least two characters for deb builds");
-    }
-    Ok(output)
+    util::sanitize_package_name(
+        name,
+        |character| matches!(character, '.' | '+' | '-'),
+        &format!("package name '{name}' cannot be converted to a Debian package name"),
+        Some((
+            2,
+            &format!("package name '{name}' must be at least two characters for deb builds"),
+        )),
+    )
 }
 
 fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
     package_name(&manifest.package_name)?;
-    validate_field(
+    util::validate_control_field(
         "[package].description",
         manifest.description.as_deref(),
         true,
+        "deb",
     )?;
-    validate_field(
+    util::validate_control_field(
         "[package].repository",
         manifest.repository.as_deref(),
         false,
+        "deb",
     )?;
-    validate_field(
+    util::validate_control_field(
         "[package].authors[0]",
         manifest.authors.first().map(String::as_str),
         true,
+        "deb",
     )
 }
 
@@ -398,25 +389,6 @@ fn debian_version(version: &str) -> String {
     version.replace('-', "~")
 }
 
-fn validate_field(name: &str, value: Option<&str>, required: bool) -> Result<()> {
-    match value {
-        Some(value) => {
-            if value
-                .chars()
-                .any(|character| character == '\n' || character == '\r')
-            {
-                bail!("{name} must not contain newlines in deb builds");
-            }
-            if required && value.trim().is_empty() {
-                bail!("{name} is required for deb builds");
-            }
-        }
-        None if required => bail!("{name} is required for deb builds"),
-        None => {}
-    }
-    Ok(())
-}
-
 fn validate_section(section: &str) -> Result<()> {
     let mut parts = section.split('/');
     let first = parts.next().unwrap_or_default();
@@ -435,22 +407,4 @@ fn valid_section_part(value: &str) -> bool {
         && value.chars().all(|character| {
             character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
         })
-}
-
-fn validate_dependency_clauses(values: &[String], label: &str) -> Result<()> {
-    for value in normalized_list(values) {
-        if value.contains('\n') || value.contains('\r') {
-            bail!("{label} must not contain newlines");
-        }
-    }
-    Ok(())
-}
-
-fn normalized_list(values: &[String]) -> Vec<&str> {
-    values
-        .iter()
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .collect()
 }

@@ -13,6 +13,7 @@ use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
 use crate::formats::Format;
 use crate::formats::config::FormatsConfig;
+use crate::formats::util;
 use crate::linux::install::FileRole;
 use crate::linux::{self, install as linux_install, staging};
 use crate::output;
@@ -40,11 +41,11 @@ struct Config {
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        validate_dependency_clauses(&self.extra_depends, "formats.pkg.extra-depends")
+        validate_pkg_dependency_clauses(&self.extra_depends, "formats.pkg.extra-depends")
     }
 
     fn extra_depends(&self) -> Vec<&str> {
-        normalized_list(&self.extra_depends)
+        util::normalized_list(&self.extra_depends)
     }
 }
 
@@ -62,45 +63,40 @@ pub(super) static FORMAT: Format = Format {
 };
 
 pub(crate) fn package_name(name: &str) -> Result<String> {
-    let mut output = String::new();
-    for character in name.chars() {
-        let character = character.to_ascii_lowercase();
-        if character.is_ascii_alphanumeric() || matches!(character, '@' | '.' | '+' | '-') {
-            output.push(character);
-        } else if character == '_' {
-            output.push('-');
-        } else {
-            bail!("package name '{name}' cannot be converted to an Arch package name");
-        }
-    }
-    if !output
-        .chars()
-        .next()
-        .is_some_and(|character| character.is_ascii_alphanumeric())
-    {
-        bail!("package name '{name}' cannot be converted to an Arch package name");
-    }
-    Ok(output)
+    util::sanitize_package_name(
+        name,
+        |character| matches!(character, '@' | '.' | '+' | '-'),
+        &format!("package name '{name}' cannot be converted to an Arch package name"),
+        None,
+    )
 }
 
 fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
     package_name(&manifest.package_name)?;
     pkg_version(&manifest.version)?;
-    validate_pkg_field(
+    util::validate_control_field(
         "[package].description",
         manifest.description.as_deref(),
         true,
+        "pkg",
     )?;
-    validate_pkg_field(
+    util::validate_control_field(
         "[package].repository",
         manifest.repository.as_deref(),
         false,
+        "pkg",
     )?;
-    validate_pkg_field("[package].license", manifest.license.as_deref(), true)?;
-    validate_pkg_field(
+    util::validate_control_field(
+        "[package].license",
+        manifest.license.as_deref(),
+        true,
+        "pkg",
+    )?;
+    util::validate_control_field(
         "[package].authors[0]",
         manifest.authors.first().map(String::as_str),
         true,
+        "pkg",
     )
 }
 
@@ -118,25 +114,6 @@ fn config_dependencies(format_configs: &FormatsConfig) -> Result<&'static [Depen
     } else {
         Ok(&[])
     }
-}
-
-fn validate_pkg_field(name: &str, value: Option<&str>, required: bool) -> Result<()> {
-    match value {
-        Some(value) => {
-            if value
-                .chars()
-                .any(|character| character == '\n' || character == '\r')
-            {
-                bail!("{name} must not contain newlines in pkg builds");
-            }
-            if required && value.trim().is_empty() {
-                bail!("{name} is required for pkg builds");
-            }
-        }
-        None if required => bail!("{name} is required for pkg builds"),
-        None => {}
-    }
-    Ok(())
 }
 
 pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
@@ -403,25 +380,16 @@ fn pkg_arch(arch: Arch) -> &'static str {
     }
 }
 
-fn normalized_list(values: &[String]) -> Vec<&str> {
-    values
-        .iter()
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .collect()
-}
-
-fn validate_dependency_clauses(values: &[String], label: &str) -> Result<()> {
-    for value in normalized_list(values) {
-        if value.chars().any(|character| {
+fn validate_pkg_dependency_clauses(clauses: &[String], config_key: &str) -> Result<()> {
+    for clause in util::normalized_list(clauses) {
+        if clause.chars().any(|character| {
             !(character.is_ascii_alphanumeric()
                 || matches!(
                     character,
                     '@' | '.' | '_' | '+' | '-' | '<' | '=' | '>' | ':'
                 ))
         }) {
-            bail!("{label} contains an invalid dependency clause: '{value}'");
+            bail!("{config_key} contains an invalid dependency clause: '{clause}'");
         }
     }
     Ok(())

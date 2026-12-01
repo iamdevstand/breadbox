@@ -18,6 +18,7 @@ pub(crate) mod deb;
 pub(crate) mod pkg;
 mod raw;
 pub(crate) mod rpm;
+mod util;
 
 static FORMATS: &[Format] = &[
     appimage::FORMAT,

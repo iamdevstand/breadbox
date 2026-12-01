@@ -9,6 +9,7 @@ use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
+use crate::formats::util;
 use crate::formats::{Format, no_config_dependencies};
 use crate::linux::install::FileRole;
 use crate::linux::{self, install as linux_install, staging};
@@ -27,11 +28,11 @@ struct Config {
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        validate_dependency_clauses(&self.extra_requires, "formats.rpm.extra-requires")
+        util::validate_dependency_clauses(&self.extra_requires, "formats.rpm.extra-requires")
     }
 
     fn extra_requires(&self) -> Vec<&str> {
-        normalized_list(&self.extra_requires)
+        util::normalized_list(&self.extra_requires)
     }
 }
 
@@ -49,44 +50,39 @@ pub(super) static FORMAT: Format = Format {
 };
 
 pub(crate) fn package_name(name: &str) -> Result<String> {
-    let mut output = String::new();
-    for character in name.chars() {
-        let character = character.to_ascii_lowercase();
-        if character.is_ascii_alphanumeric() || matches!(character, '.' | '+' | '-') {
-            output.push(character);
-        } else if character == '_' {
-            output.push('-');
-        } else {
-            bail!("package name '{name}' cannot be converted to an RPM package name");
-        }
-    }
-    if !output
-        .chars()
-        .next()
-        .is_some_and(|character| character.is_ascii_alphanumeric())
-    {
-        bail!("package name '{name}' cannot be converted to an RPM package name");
-    }
-    Ok(output)
+    util::sanitize_package_name(
+        name,
+        |character| matches!(character, '.' | '+' | '-'),
+        &format!("package name '{name}' cannot be converted to an RPM package name"),
+        None,
+    )
 }
 
 fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
     package_name(&manifest.package_name)?;
-    validate_spec_field(
+    util::validate_control_field(
         "[package].description",
         manifest.description.as_deref(),
         true,
+        "rpm",
     )?;
-    validate_spec_field(
+    util::validate_control_field(
         "[package].repository",
         manifest.repository.as_deref(),
         false,
+        "rpm",
     )?;
-    validate_spec_field("[package].license", manifest.license.as_deref(), true)?;
-    validate_spec_field(
+    util::validate_control_field(
+        "[package].license",
+        manifest.license.as_deref(),
+        true,
+        "rpm",
+    )?;
+    util::validate_control_field(
         "[package].authors[0]",
         manifest.authors.first().map(String::as_str),
         false,
+        "rpm",
     )
 }
 
@@ -97,25 +93,6 @@ fn validate_config(breadbox: &BreadboxConfig, _root: &Path) -> Result<()> {
 
 fn rpm_config(breadbox: &BreadboxConfig) -> Result<Config> {
     Ok(breadbox.formats.section("rpm")?.unwrap_or_default())
-}
-
-fn validate_spec_field(name: &str, value: Option<&str>, required: bool) -> Result<()> {
-    match value {
-        Some(value) => {
-            if value
-                .chars()
-                .any(|character| character == '\n' || character == '\r')
-            {
-                bail!("{name} must not contain newlines in rpm builds");
-            }
-            if required && value.trim().is_empty() {
-                bail!("{name} is required for rpm builds");
-            }
-        }
-        None if required => bail!("{name} is required for rpm builds"),
-        None => {}
-    }
-    Ok(())
 }
 
 pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
@@ -318,22 +295,4 @@ fn find_rpm(
     fs::copy(&source, &destination)
         .with_context(|| format!("cannot copy rpm to {}", destination.display()))?;
     Ok(destination)
-}
-
-fn normalized_list(values: &[String]) -> Vec<&str> {
-    values
-        .iter()
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .collect()
-}
-
-fn validate_dependency_clauses(values: &[String], label: &str) -> Result<()> {
-    for value in normalized_list(values) {
-        if value.contains('\n') || value.contains('\r') {
-            bail!("{label} must not contain newlines");
-        }
-    }
-    Ok(())
 }
