@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -29,20 +29,7 @@ impl Component for License {
         if !crate::formats::has_capability(formats, crate::linux::LINUX_PACKAGE) {
             return Ok(());
         }
-        let Some(value) = config.components.license.license_file.as_deref() else {
-            return Ok(());
-        };
-        let value = value.trim();
-        if value.is_empty() {
-            bail!("components.license.license-file must not be empty");
-        }
-        let source = resolve_path(root, Path::new(value));
-        if !source.is_file() {
-            bail!(
-                "components.license.license-file does not exist: {}",
-                source.display()
-            );
-        }
+        let _ = resolve_license_file(&config.components.license, root)?;
         Ok(())
     }
 
@@ -53,14 +40,11 @@ impl Component for License {
         format: Format,
         files: &mut Vec<StagedInstallFile>,
     ) -> Result<()> {
-        let Some(value) = config.breadbox.components.license.license_file.as_deref() else {
+        let Some(source) =
+            resolve_license_file(&config.breadbox.components.license, &config.project_root)?
+        else {
             return Ok(());
         };
-        let value = value.trim();
-        if value.is_empty() {
-            bail!("components.license.license-file must not be empty");
-        }
-        let source = resolve_path(&config.project_root, Path::new(value));
         let Some(name) = source.file_name() else {
             bail!("components.license.license-file has no filename");
         };
@@ -97,4 +81,22 @@ impl Component for License {
         staging::push_file(files, destination, FileRole::License);
         Ok(())
     }
+}
+
+fn resolve_license_file(config: &Config, root: &Path) -> Result<Option<PathBuf>> {
+    let Some(value) = config.license_file.as_deref() else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        bail!("components.license.license-file must not be empty");
+    }
+    let source = resolve_path(root, Path::new(value));
+    if !source.is_file() {
+        bail!(
+            "components.license.license-file does not exist: {}",
+            source.display()
+        );
+    }
+    Ok(Some(source))
 }
