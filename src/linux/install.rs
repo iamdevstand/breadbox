@@ -59,15 +59,37 @@ pub struct ResolvedInstallFile {
 impl InstallFiles {
     pub fn validate(&self) -> Result<()> {
         for (id, file) in &self.files {
-            validate_source(id, &file.source)?;
-            let mode = resolve_mode(file.mode.as_deref(), id)?;
-            if mode.is_some() && file.recursive {
-                bail!("install file '{id}' cannot set mode when recursive");
-            }
-            resolve_format_filter(id, file.formats.as_deref(), TARGET)?;
+            validate_file(id, file, TARGET, None)?;
         }
         Ok(())
     }
+}
+
+struct ValidatedFile {
+    mode: Option<u32>,
+    formats: Option<Vec<Format>>,
+}
+
+fn validate_file(
+    id: &str,
+    file: &InstallFile,
+    target: InstallTarget,
+    selected: Option<&[Format]>,
+) -> Result<Option<ValidatedFile>> {
+    let formats = resolve_format_filter(id, file.formats.as_deref(), target)?;
+    if let Some(selected) = selected
+        && let Some(formats) = &formats
+        && !formats.iter().any(|format| selected.contains(format))
+    {
+        return Ok(None);
+    }
+
+    validate_source(id, &file.source)?;
+    let mode = resolve_mode(file.mode.as_deref(), id)?;
+    if mode.is_some() && file.recursive {
+        bail!("install file '{id}' cannot set mode when recursive");
+    }
+    Ok(Some(ValidatedFile { mode, formats }))
 }
 
 pub fn resolve_files(
@@ -78,18 +100,14 @@ pub fn resolve_files(
 ) -> Result<Vec<ResolvedInstallFile>> {
     let mut resolved = Vec::new();
     for (id, file) in &files.files {
-        let format_filter = resolve_format_filter(id, file.formats.as_deref(), target)?;
-        if let Some(formats) = &format_filter
-            && !formats.iter().any(|format| selected.contains(format))
-        {
+        let Some(validated) = validate_file(id, file, target, Some(selected))? else {
             continue;
-        }
+        };
 
         let source = resolve_source(root, &file.source, id)?;
         let destination = resolve_destination(target, &file.destination, id)?;
         let recursive = detect_recursive(&source, id, file.recursive)?;
-        let mode = resolve_mode(file.mode.as_deref(), id)?;
-        if mode.is_some() && recursive {
+        if validated.mode.is_some() && recursive {
             bail!("install file '{id}' cannot set mode when recursive");
         }
 
@@ -99,8 +117,8 @@ pub fn resolve_files(
             destination,
             recursive,
             role: file.role,
-            mode,
-            formats: format_filter,
+            mode: validated.mode,
+            formats: validated.formats,
         });
     }
     Ok(resolved)
