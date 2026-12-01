@@ -29,7 +29,10 @@ pub struct BuildArgs {
     )]
     pub profile: String,
 
-    #[arg(long = "no-locked", help = "Build without --locked")]
+    #[arg(
+        long = "no-locked",
+        help = "Build without --locked (locked is the default)"
+    )]
     pub no_locked: bool,
 
     #[arg(long = "keep-temp", help = "Keep the temporary build directory")]

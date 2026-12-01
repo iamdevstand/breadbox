@@ -66,4 +66,6 @@ breadbox build --format raw
 
 `breadbox init` writes `breadbox.toml` when none exists and pins `breadbox-version`. Fill in the required fields before building. `breadbox build --format raw` writes a binary-only artifact to `dist/` by default.
 
+`breadbox build` passes `--locked` to Cargo by default. Use `--no-locked` when the build needs to update `Cargo.lock`, for example after changing dependencies.
+
 `--format` is required for `build` and `doctor`. It accepts one or more comma-separated formats. Run `breadbox build --help` and `breadbox init --help` for all options.
