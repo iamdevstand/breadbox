@@ -40,7 +40,8 @@ pub(crate) fn resolve_project_root(paths: &PathArgs) -> Result<PathBuf> {
         .with_context(|| format!("cannot resolve project root: {}", root.display()))
 }
 
-pub(crate) fn resolve_path(root: &Path, path: &Path) -> PathBuf {
+pub(crate) fn resolve_path(root: &Path, path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
     if path.is_absolute() {
         path.to_path_buf()
     } else {

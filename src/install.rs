@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::formats::Format;
+use crate::project::resolve_path;
 
 #[derive(Debug, Clone, Copy)]
 pub struct InstallTarget {
@@ -126,12 +127,7 @@ pub(crate) fn resolve_source(root: &Path, source: &str, id: &str) -> Result<Path
     if source.trim().is_empty() {
         bail!("install file '{id}' has empty source");
     }
-    let path = Path::new(source);
-    Ok(if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        root.join(path)
-    })
+    Ok(resolve_path(root, source))
 }
 
 pub(crate) fn resolve_destination(

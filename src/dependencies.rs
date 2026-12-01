@@ -3,6 +3,8 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 
+use crate::project::resolve_path;
+
 // Dead code for future format implementations
 #[derive(Debug, Clone, Copy)]
 #[allow(dead_code)]
@@ -241,13 +243,4 @@ fn command_probe_available(program: &str, args: &[&str], needle: &str) -> bool {
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains(needle)
         })
         .unwrap_or(false)
-}
-
-fn resolve_path(root: &Path, value: impl AsRef<Path>) -> PathBuf {
-    let value = value.as_ref();
-    if value.is_absolute() {
-        value.to_path_buf()
-    } else {
-        root.join(value)
-    }
 }

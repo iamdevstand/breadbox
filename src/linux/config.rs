@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::config::BreadboxConfig;
 use crate::linux::desktop::{self, DesktopValue};
+use crate::project::resolve_path;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -125,15 +126,6 @@ fn icon_area(size: &str) -> Option<u64> {
     let w: u32 = w.parse().ok()?;
     let h: u32 = h.parse().ok()?;
     Some(u64::from(w) * u64::from(h))
-}
-
-fn resolve_path(root: &Path, value: &str) -> PathBuf {
-    let path = Path::new(value);
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        root.join(path)
-    }
 }
 
 fn require_value<'a>(input: Option<&'a str>, label: &str) -> Result<&'a str> {
