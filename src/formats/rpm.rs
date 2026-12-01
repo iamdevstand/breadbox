@@ -6,7 +6,6 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::arch::Arch;
-use crate::build_config::BuildConfig;
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
@@ -194,7 +193,13 @@ pub(super) fn build(context: &BuildContext) -> Result<PathBuf> {
         .arg(&spec_path);
     pipeline::execute(&mut command)?;
 
-    let destination = find_rpm(&rpmbuild_dir.join("RPMS"), config)?;
+    let destination = find_rpm(
+        &rpmbuild_dir.join("RPMS"),
+        &config.out_dir,
+        &package_name,
+        &rpm_version,
+        &rpm_release,
+    )?;
     Ok(destination)
 }
 
@@ -276,9 +281,13 @@ fn sanitize_rpm_token(value: &str, separator: char) -> String {
     if out.is_empty() { "0".to_string() } else { out }
 }
 
-fn find_rpm(rpms_dir: &Path, config: &BuildConfig) -> Result<PathBuf> {
-    let package_name = package_name(&config.manifest.package_name)?;
-    let (version, release) = rpm_version_release(&config.manifest.version);
+fn find_rpm(
+    rpms_dir: &Path,
+    out_dir: &Path,
+    package_name: &str,
+    version: &str,
+    release: &str,
+) -> Result<PathBuf> {
     let prefix = format!("{package_name}-{version}-{release}");
     let mut candidates = Vec::new();
     for arch_entry in fs::read_dir(rpms_dir)
@@ -302,7 +311,7 @@ fn find_rpm(rpms_dir: &Path, config: &BuildConfig) -> Result<PathBuf> {
         bail!("rpmbuild produced no package for {package_name} {version}-{release}");
     };
     let name = source.file_name().context("rpm package has no file name")?;
-    let destination = config.out_dir.join(name);
+    let destination = out_dir.join(name);
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
     }
