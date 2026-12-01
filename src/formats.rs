@@ -169,10 +169,6 @@ impl ValueEnum for Format {
     }
 }
 
-pub(crate) fn all_formats() -> &'static [Format] {
-    FORMATS
-}
-
 pub(crate) fn validate_manifest(manifest: &CargoManifest, formats: &[Format]) -> Result<()> {
     for format in formats {
         format.validate_manifest(manifest)?;
@@ -185,7 +181,7 @@ pub(crate) fn validate_config(
     formats: &[Format],
     root: &Path,
 ) -> Result<()> {
-    config.formats.validate(all_formats())?;
+    config.formats.validate()?;
     for format in formats {
         format.validate_config(config, root)?;
     }

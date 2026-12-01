@@ -44,21 +44,13 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let manifest = &config.manifest;
 
-    let name = if cfg!(windows) {
-        format!(
-            "{}_{}_{}.exe",
-            manifest.package_name,
-            manifest.version,
-            config.arch.as_str()
-        )
-    } else {
-        format!(
-            "{}_{}_{}",
-            manifest.package_name,
-            manifest.version,
-            config.arch.as_str()
-        )
-    };
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let name = format!(
+        "{}_{}_{}{suffix}",
+        manifest.package_name,
+        manifest.version,
+        config.arch.as_str()
+    );
 
     let source = config.binary_path();
     if !source.is_file() {

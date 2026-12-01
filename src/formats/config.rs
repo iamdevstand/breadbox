@@ -5,8 +5,6 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::formats::Format;
-
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct FormatsConfig {
@@ -44,8 +42,8 @@ impl FormatsConfig {
             .map(Some)
     }
 
-    pub(crate) fn validate(&self, formats: &[Format]) -> Result<()> {
-        let known = formats
+    pub(crate) fn validate(&self) -> Result<()> {
+        let known = super::FORMATS
             .iter()
             .map(|format| format.name())
             .collect::<BTreeSet<_>>();
