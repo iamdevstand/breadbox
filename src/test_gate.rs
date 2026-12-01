@@ -7,8 +7,8 @@ use serde::Deserialize;
 #[serde(rename_all = "kebab-case")]
 #[value(rename_all = "kebab-case")]
 pub(crate) enum TestMode {
-    Off,
     #[default]
+    Off,
     Warn,
     Block,
 }

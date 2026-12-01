@@ -39,7 +39,7 @@ pub struct BuildArgs {
         long = "tests",
         value_name = "MODE",
         value_enum,
-        help = "Override the configured cargo test gate"
+        help = "Override the configured cargo test gate (default: off)"
     )]
     pub tests: Option<TestMode>,
 
