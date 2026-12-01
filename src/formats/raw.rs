@@ -6,6 +6,8 @@ use serde::Deserialize;
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::formats::{Format, no_config_dependencies};
+#[cfg(unix)]
+use crate::linux::install::set_executable;
 use crate::pipeline::BuildContext;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -75,12 +77,7 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
         .with_context(|| format!("cannot copy binary to {}", destination.display()))?;
 
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = std::fs::metadata(&destination)?.permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&destination, permissions)?;
-    }
+    set_executable(&destination)?;
 
     Ok(destination)
 }

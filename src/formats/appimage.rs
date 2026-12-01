@@ -180,7 +180,7 @@ fn ensure_linuxdeploy(context: &BuildContext, arch: &str) -> Result<PathBuf> {
         .stderr(Stdio::inherit());
     pipeline::execute(&mut download)?;
     verify_sha256(&staged, digest)?;
-    set_executable(&staged)?;
+    install::set_executable(&staged)?;
 
     if let Some(path) = &cache_path {
         match cache_linuxdeploy(&staged, path) {
@@ -192,7 +192,7 @@ fn ensure_linuxdeploy(context: &BuildContext, arch: &str) -> Result<PathBuf> {
 }
 
 fn cached_executable(context: &BuildContext, cache_path: &Path, arch: &str) -> Result<PathBuf> {
-    if set_executable(cache_path).is_ok() {
+    if install::set_executable(cache_path).is_ok() {
         return Ok(cache_path.to_path_buf());
     }
 
@@ -204,7 +204,7 @@ fn cached_executable(context: &BuildContext, cache_path: &Path, arch: &str) -> R
         .join(format!("linuxdeploy-{arch}-cached.AppImage"));
     fs::copy(cache_path, &staged)
         .with_context(|| format!("cannot copy cached linuxdeploy to {}", staged.display()))?;
-    set_executable(&staged)?;
+    install::set_executable(&staged)?;
     Ok(staged)
 }
 
@@ -240,7 +240,7 @@ fn cache_linuxdeploy(source: &Path, destination: &Path) -> Result<()> {
 
     let result = (|| {
         fs::copy(source, &temporary)?;
-        set_executable(&temporary)?;
+        install::set_executable(&temporary)?;
         fs::rename(&temporary, destination)?;
         Ok(())
     })();
@@ -303,19 +303,4 @@ fn appimage_arch(arch: Arch) -> &'static str {
         Arch::Arm => "armhf",
         Arch::Aarch64 => "aarch64",
     }
-}
-
-#[cfg(unix)]
-fn set_executable(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let mut permissions = fs::metadata(path)?.permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn set_executable(_path: &Path) -> Result<()> {
-    Ok(())
 }

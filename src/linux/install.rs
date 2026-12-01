@@ -165,6 +165,10 @@ fn resolve_mode(value: Option<&str>, id: &str) -> Result<Option<u32>> {
     Ok(Some(mode))
 }
 
+pub(crate) fn set_executable(path: &Path) -> Result<()> {
+    set_mode(path, 0o755)
+}
+
 #[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -179,5 +183,5 @@ fn set_mode(path: &Path, mode: u32) -> Result<()> {
 
 #[cfg(not(unix))]
 fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
-    Ok(())
+    bail!("cannot set file permissions on this platform")
 }

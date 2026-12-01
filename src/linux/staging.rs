@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 
 use crate::build_config::BuildConfig;
 use crate::formats::Format;
-use crate::linux::install::{self, FileRole};
+use crate::linux::install::{self, FileRole, set_executable};
 
 pub struct StagedInstallFile {
     pub destination: PathBuf,
@@ -84,19 +84,4 @@ pub(crate) fn push_file(files: &mut Vec<StagedInstallFile>, destination: PathBuf
     } else {
         files.push(StagedInstallFile { destination, role });
     }
-}
-
-#[cfg(unix)]
-fn set_executable(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let mut permissions = fs::metadata(path)?.permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(path, permissions)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn set_executable(_path: &Path) -> Result<()> {
-    Ok(())
 }
