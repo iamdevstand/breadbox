@@ -41,7 +41,17 @@ struct Config {
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        validate_pkg_dependency_clauses(&self.extra_depends, "formats.pkg.extra-depends")
+        util::validate_dependency_clauses(
+            &self.extra_depends,
+            "formats.pkg.extra-depends",
+            util::DependencyClausePolicy::AllowedChars(|character| {
+                character.is_ascii_alphanumeric()
+                    || matches!(
+                        character,
+                        '@' | '.' | '_' | '+' | '-' | '<' | '=' | '>' | ':'
+                    )
+            }),
+        )
     }
 
     fn extra_depends(&self) -> Vec<&str> {
@@ -378,19 +388,4 @@ fn pkg_arch(arch: Arch) -> &'static str {
         Arch::Arm => "armv7h",
         Arch::Aarch64 => "aarch64",
     }
-}
-
-fn validate_pkg_dependency_clauses(clauses: &[String], config_key: &str) -> Result<()> {
-    for clause in util::normalized_list(clauses) {
-        if clause.chars().any(|character| {
-            !(character.is_ascii_alphanumeric()
-                || matches!(
-                    character,
-                    '@' | '.' | '_' | '+' | '-' | '<' | '=' | '>' | ':'
-                ))
-        }) {
-            bail!("{config_key} contains an invalid dependency clause: '{clause}'");
-        }
-    }
-    Ok(())
 }

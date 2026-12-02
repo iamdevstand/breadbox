@@ -28,7 +28,11 @@ struct Config {
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        util::validate_dependency_clauses(&self.extra_requires, "formats.rpm.extra-requires")
+        util::validate_dependency_clauses(
+            &self.extra_requires,
+            "formats.rpm.extra-requires",
+            util::DependencyClausePolicy::NewlinesOnly,
+        )
     }
 
     fn extra_requires(&self) -> Vec<&str> {

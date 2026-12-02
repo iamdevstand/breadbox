@@ -9,13 +9,32 @@ pub(super) fn normalized_list(entries: &[String]) -> Vec<&str> {
         .collect()
 }
 
-pub(super) fn validate_dependency_clauses(clauses: &[String], config_key: &str) -> Result<()> {
+#[derive(Clone, Copy)]
+pub(super) enum DependencyClausePolicy {
+    NewlinesOnly,
+    AllowedChars(fn(char) -> bool),
+}
+
+pub(super) fn validate_dependency_clauses(
+    clauses: &[String],
+    config_key: &str,
+    policy: DependencyClausePolicy,
+) -> Result<()> {
     for clause in normalized_list(clauses) {
-        if clause
-            .chars()
-            .any(|character| matches!(character, '\n' | '\r'))
-        {
-            bail!("{config_key} must not contain newlines");
+        match policy {
+            DependencyClausePolicy::NewlinesOnly => {
+                if clause
+                    .chars()
+                    .any(|character| matches!(character, '\n' | '\r'))
+                {
+                    bail!("{config_key} must not contain newlines");
+                }
+            }
+            DependencyClausePolicy::AllowedChars(is_allowed) => {
+                if clause.chars().any(|character| !is_allowed(character)) {
+                    bail!("{config_key} contains an invalid dependency clause: '{clause}'");
+                }
+            }
         }
     }
     Ok(())

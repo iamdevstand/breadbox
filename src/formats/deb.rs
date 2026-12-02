@@ -47,7 +47,11 @@ impl Default for Config {
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        util::validate_dependency_clauses(&self.extra_depends, "formats.deb.extra-depends")?;
+        util::validate_dependency_clauses(
+            &self.extra_depends,
+            "formats.deb.extra-depends",
+            util::DependencyClausePolicy::NewlinesOnly,
+        )?;
         util::validate_control_field("formats.deb.section", self.section.as_deref(), false, "deb")?;
         if let Some(section) = self.section() {
             validate_section(section)?;
