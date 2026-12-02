@@ -591,3 +591,439 @@ fn push_dollars(output: &mut String, count: usize) {
         output.push('$');
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use crate::arch::Arch;
+    use crate::cargo_manifest::CargoManifest;
+    use crate::project::ResolvedPaths;
+
+    use super::*;
+
+    fn snapshot() -> ProjectSnapshot {
+        ProjectSnapshot {
+            paths: ResolvedPaths {
+                project_root: PathBuf::from("/project"),
+                manifest_path: PathBuf::from("/project/Cargo.toml"),
+                config_path: Some(PathBuf::from("/project/breadbox.toml")),
+            },
+            manifest: CargoManifest {
+                package_name: "demo".to_string(),
+                version: "1.2.3".to_string(),
+                description: Some("Demo app".to_string()),
+                repository: Some("https://example.com/demo".to_string()),
+                license: Some("MIT".to_string()),
+                authors: vec!["Alice".to_string(), "Bob".to_string()],
+                binary_name: "demo".to_string(),
+                binary_source: PathBuf::from("/project/src/main.rs"),
+                binary_required_features: vec!["feat-b".to_string(), "feat-a".to_string()],
+                default_run: Some("demo".to_string()),
+                default_features: vec!["default".to_string(), "gui".to_string()],
+                workspace_root: PathBuf::from("/project"),
+                target_directory: PathBuf::from("/project/target"),
+            },
+            arch: Arch::X86_64,
+            out_dir: PathBuf::from("/project/dist"),
+            profile: "release".to_string(),
+            binary_path: PathBuf::from("/project/target/release/demo"),
+        }
+    }
+
+    fn parse(input: &str) -> toml::Value {
+        toml::from_str(input).unwrap()
+    }
+
+    fn expand_toml(input: &str, snapshot: Option<&ProjectSnapshot>) -> Result<toml::Value> {
+        let mut root = parse(input);
+        expand(&mut root, snapshot, "test.toml")?;
+        Ok(root)
+    }
+
+    fn get<'a>(root: &'a toml::Value, path: &[&str]) -> &'a toml::Value {
+        path.iter().fold(root, |value, key| {
+            value
+                .get(*key)
+                .unwrap_or_else(|| panic!("missing key {key}"))
+        })
+    }
+
+    fn string(value: &str) -> toml::Value {
+        toml::Value::String(value.to_string())
+    }
+
+    fn array(values: &[toml::Value]) -> toml::Value {
+        toml::Value::Array(values.to_vec())
+    }
+
+    #[test]
+    fn exact_scalar_token_becomes_string() {
+        let root = expand_toml("value = \"${manifest:version}\"", Some(&snapshot())).unwrap();
+        assert_eq!(get(&root, &["value"]), &string("1.2.3"));
+    }
+
+    #[test]
+    fn exact_list_token_stays_list() {
+        let root = expand_toml("value = \"${manifest:authors}\"", Some(&snapshot())).unwrap();
+        assert_eq!(
+            get(&root, &["value"]),
+            &array(&[string("Alice"), string("Bob")])
+        );
+    }
+
+    #[test]
+    fn exact_list_element_token_becomes_string() {
+        let root = expand_toml("value = \"${manifest:authors.1}\"", Some(&snapshot())).unwrap();
+        assert_eq!(get(&root, &["value"]), &string("Bob"));
+    }
+
+    #[test]
+    fn embedded_manifest_list_joins() {
+        let root = expand_toml(
+            "value = \"Authors: ${manifest:authors}\"",
+            Some(&snapshot()),
+        )
+        .unwrap();
+        assert_eq!(get(&root, &["value"]), &string("Authors: Alice, Bob"));
+    }
+
+    #[test]
+    fn string_conversion_joins_list() {
+        let root = expand_toml("value = \"${manifest:authors|str}\"", Some(&snapshot())).unwrap();
+        assert_eq!(get(&root, &["value"]), &string("Alice, Bob"));
+    }
+
+    #[test]
+    fn conversions_parse_scalars() {
+        let root = expand_toml(
+            r#"
+[values]
+integer = 42
+float = 3.25
+boolean = true
+integer-text = " 7 "
+float-text = "2.5"
+bool-text = "TrUe"
+
+[outputs]
+int-value = "${config:values.integer|int}"
+int-text = "${config:values.integer-text|int}"
+float-value = "${config:values.float|float}"
+float-int = "${config:values.integer|float}"
+float-text = "${config:values.float-text|float}"
+bool-value = "${config:values.boolean|bool}"
+bool-text = "${config:values.bool-text|bool}"
+"#,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(
+            get(&root, &["outputs", "int-value"]),
+            &toml::Value::Integer(42)
+        );
+        assert_eq!(
+            get(&root, &["outputs", "int-text"]),
+            &toml::Value::Integer(7)
+        );
+        assert_eq!(
+            get(&root, &["outputs", "float-value"]),
+            &toml::Value::Float(3.25)
+        );
+        assert_eq!(
+            get(&root, &["outputs", "float-int"]),
+            &toml::Value::Float(42.0)
+        );
+        assert_eq!(
+            get(&root, &["outputs", "float-text"]),
+            &toml::Value::Float(2.5)
+        );
+        assert_eq!(
+            get(&root, &["outputs", "bool-value"]),
+            &toml::Value::Boolean(true)
+        );
+        assert_eq!(
+            get(&root, &["outputs", "bool-text"]),
+            &toml::Value::Boolean(true)
+        );
+    }
+
+    #[test]
+    fn string_conversion_stringifies_scalars_and_lists() {
+        let root = expand_toml(
+            r#"
+[values]
+integer = 42
+float = 3.25
+boolean = true
+list = ["a", "b"]
+
+[outputs]
+int-str = "${config:values.integer|str}"
+float-str = "${config:values.float|str}"
+bool-str = "${config:values.boolean|str}"
+list-str = "${config:values.list|str}"
+"#,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(get(&root, &["outputs", "int-str"]), &string("42"));
+        assert_eq!(get(&root, &["outputs", "float-str"]), &string("3.25"));
+        assert_eq!(get(&root, &["outputs", "bool-str"]), &string("true"));
+        assert_eq!(get(&root, &["outputs", "list-str"]), &string("a, b"));
+    }
+
+    #[test]
+    fn invalid_conversions_error() {
+        for input in [
+            "value = \"${manifest:version|int}\"",
+            "value = \"${manifest:version|float}\"",
+            "value = \"${manifest:description|bool}\"",
+            "value = \"${manifest:authors|int}\"",
+        ] {
+            let error = format!("{:#}", expand_toml(input, Some(&snapshot())).unwrap_err());
+            assert!(
+                error.contains("cannot be converted"),
+                "unexpected error: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_list_token_copies_typed_list() {
+        let root = expand_toml(
+            r#"
+[formats.deb]
+extra-depends = ["ca-certificates", "libgtk-3-0"]
+
+[formats.rpm]
+extra-requires = "${config:formats.deb.extra-depends}"
+"#,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(
+            get(&root, &["formats", "rpm", "extra-requires"]),
+            &array(&[string("ca-certificates"), string("libgtk-3-0")])
+        );
+    }
+
+    #[test]
+    fn config_list_inside_array_becomes_nested() {
+        let root = expand_toml(
+            r#"
+[formats.deb]
+extra-depends = ["a", "b"]
+
+[formats.rpm]
+extra-requires = ["${config:formats.deb.extra-depends}"]
+"#,
+            None,
+        )
+        .unwrap();
+
+        let dependencies = get(&root, &["formats", "rpm", "extra-requires"])
+            .as_array()
+            .unwrap();
+        assert_eq!(dependencies.len(), 1);
+        assert_eq!(&dependencies[0], &array(&[string("a"), string("b")]));
+    }
+
+    #[test]
+    fn embedded_config_list_requires_str_conversion() {
+        let mut root = parse(
+            r#"
+[formats.deb]
+extra-depends = ["a", "b"]
+
+[formats.rpm]
+extra-requires = ["prefix ${config:formats.deb.extra-depends}"]
+"#,
+        );
+        let error = expand(&mut root, None, "test.toml")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not a scalar"), "unexpected error: {error}");
+
+        let root = expand_toml(
+            r#"
+[formats.deb]
+extra-depends = ["a", "b"]
+
+[formats.rpm]
+extra-requires = ["prefix ${config:formats.deb.extra-depends|str}"]
+"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            get(&root, &["formats", "rpm", "extra-requires"]),
+            &array(&[string("prefix a, b")])
+        );
+    }
+
+    #[test]
+    fn config_values_expand_recursively() {
+        let root = expand_toml(
+            r#"
+app-name = "${manifest:package-name}"
+
+[formats.deb]
+extra-depends = ["${config:app-name}"]
+"#,
+            Some(&snapshot()),
+        )
+        .unwrap();
+
+        assert_eq!(get(&root, &["app-name"]), &string("demo"));
+        assert_eq!(
+            get(&root, &["formats", "deb", "extra-depends"]),
+            &array(&[string("demo")])
+        );
+    }
+
+    #[test]
+    fn config_table_token_stays_table() {
+        let root = expand_toml(
+            r#"
+[metadata]
+owner = { name = "Alice" }
+
+[formats.rpm]
+extra-requires = "${config:metadata.owner}"
+"#,
+            None,
+        )
+        .unwrap();
+
+        let owner = get(&root, &["formats", "rpm", "extra-requires"]);
+        assert_eq!(owner.as_table().unwrap().len(), 1);
+        assert_eq!(get(owner, &["name"]), &string("Alice"));
+    }
+
+    #[test]
+    fn config_cycles_error() {
+        let mut root = parse(
+            r#"
+[formats.deb]
+extra-depends = ["${config:formats.rpm.extra-requires.0}"]
+
+[formats.rpm]
+extra-requires = ["${config:formats.deb.extra-depends.0}"]
+"#,
+        );
+        let error = format!("{:#}", expand(&mut root, None, "test.toml").unwrap_err());
+        assert!(
+            error.contains("interpolation cycle"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn escaped_tokens_keep_parity() {
+        let root = expand_toml(
+            r#"
+literal = "$${manifest:version}"
+leading = "$$${manifest:version}"
+double = "$$$${manifest:version}"
+plain = "cost $$ 5"
+mixed = "${manifest:version} $${manifest:version} $$${manifest:version}"
+"#,
+            Some(&snapshot()),
+        )
+        .unwrap();
+
+        assert_eq!(get(&root, &["literal"]), &string("${manifest:version}"));
+        assert_eq!(get(&root, &["leading"]), &string("$1.2.3"));
+        assert_eq!(get(&root, &["double"]), &string("$${manifest:version}"));
+        assert_eq!(get(&root, &["plain"]), &string("cost $$ 5"));
+        assert_eq!(
+            get(&root, &["mixed"]),
+            &string("1.2.3 ${manifest:version} $1.2.3")
+        );
+    }
+
+    #[test]
+    fn unterminated_token_errors() {
+        let error = expand_toml("value = \"${manifest:version\"", Some(&snapshot()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("unterminated interpolation token"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn escaped_unterminated_token_is_literal() {
+        let root = expand_toml("value = \"$${manifest:version\"", Some(&snapshot())).unwrap();
+        assert_eq!(get(&root, &["value"]), &string("${manifest:version"));
+    }
+
+    #[test]
+    fn formats_config_only_expands_only_formats() {
+        let mut root = parse(
+            r#"
+app-name = "Demo"
+
+[linux]
+description-long = "${manifest:version}"
+
+[formats.deb]
+extra-depends = ["${config:app-name}"]
+"#,
+        );
+
+        expand_formats_config_only(&mut root, "test.toml").unwrap();
+
+        assert_eq!(
+            get(&root, &["formats", "deb", "extra-depends"]),
+            &array(&[string("Demo")])
+        );
+        assert_eq!(
+            get(&root, &["linux", "description-long"]),
+            &string("${manifest:version}")
+        );
+    }
+
+    #[test]
+    fn formats_requirement_classifies_tokens() {
+        let none = parse("[formats.deb]\nextra-depends = [\"ca-certificates\"]");
+        let config_only =
+            parse("app-name = \"Demo\"\n[formats.deb]\nextra-depends = [\"${config:app-name}\"]");
+        let config_to_snapshot = parse(
+            "app-name = \"${manifest:package-name}\"\n[formats.deb]\nextra-depends = [\"${config:app-name}\"]",
+        );
+        let manifest = parse("[formats.deb]\nextra-depends = [\"${manifest:version}\"]");
+        let build = parse("[formats.deb]\nextra-depends = [\"${build:profile}\"]");
+        let escaped = parse("[formats.deb]\nextra-depends = [\"$${manifest:version}\"]");
+
+        assert_eq!(
+            formats_requirement(&none, "test.toml").unwrap(),
+            FormatsInterpolation::None
+        );
+        assert_eq!(
+            formats_requirement(&config_only, "test.toml").unwrap(),
+            FormatsInterpolation::ConfigOnly
+        );
+        assert_eq!(
+            formats_requirement(&config_to_snapshot, "test.toml").unwrap(),
+            FormatsInterpolation::Snapshot
+        );
+        assert_eq!(
+            formats_requirement(&manifest, "test.toml").unwrap(),
+            FormatsInterpolation::Snapshot
+        );
+        assert_eq!(
+            formats_requirement(&build, "test.toml").unwrap(),
+            FormatsInterpolation::Snapshot
+        );
+        assert_eq!(
+            formats_requirement(&escaped, "test.toml").unwrap(),
+            FormatsInterpolation::None
+        );
+    }
+}
