@@ -3,9 +3,9 @@ use clap::Args as ClapArgs;
 
 use super::{FormatArgs, PathArgs};
 use crate::{
-    config::{ConfigDocument, FormatsInterpolation},
+    config::BreadboxConfig,
     dependencies,
-    formats::{self, FormatsConfig, required_dependencies},
+    formats::{self, required_dependencies},
     output,
     project::{ConfigPaths, ProjectSnapshot},
 };
@@ -21,27 +21,20 @@ impl DoctorArgs {
         let config_paths = ConfigPaths::resolve(paths)?;
         let project_root = &config_paths.project_root;
         let selected_formats = formats::resolve_selected(&self.selection.formats)?;
-        let mut document = ConfigDocument::load(config_paths.config_path.as_deref())?;
 
-        let format_configs = match document.as_mut() {
-            None => FormatsConfig::default(),
-            Some(document) => match document.formats_interpolation()? {
-                FormatsInterpolation::None | FormatsInterpolation::ConfigOnly => {
-                    document.interpolate_formats_config_only()?;
-                    document.formats()?
-                }
-                FormatsInterpolation::Snapshot => {
-                    if !dependencies::CARGO.is_available(project_root) {
-                        bail!("cargo is required to interpolate [formats] in the breadbox config");
-                    }
-                    let snapshot = ProjectSnapshot::resolve(paths, "release", None)?;
-                    document.interpolate(&snapshot)?;
-                    document.formats()?
-                }
-            },
+        let config = if config_paths.config_path.is_some() {
+            if !dependencies::CARGO.is_available(project_root) {
+                bail!(
+                    "cargo is required to load the breadbox config: {}",
+                    dependencies::CARGO_MESSAGE
+                );
+            }
+            ProjectSnapshot::resolve(paths, "release", None)?.breadbox_config()?
+        } else {
+            BreadboxConfig::default()
         };
 
-        let required = required_dependencies(&selected_formats, &format_configs);
+        let required = required_dependencies(&selected_formats, &config.formats);
         let missing = dependencies::missing(project_root, &required);
         output::dependency_header();
         let mut seen = Vec::new();

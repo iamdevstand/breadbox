@@ -7,7 +7,6 @@ use anyhow::Result;
 use serde::Deserialize;
 
 pub(crate) use document::ConfigDocument;
-pub(crate) use interpolation::FormatsInterpolation;
 
 use crate::components::ComponentsConfig;
 use crate::formats::{Format, FormatsConfig};

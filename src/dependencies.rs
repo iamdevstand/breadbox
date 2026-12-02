@@ -26,8 +26,9 @@ pub enum Dependency {
     },
 }
 
-pub const CARGO: Dependency =
-    Dependency::tool_with_message("cargo", "Install Rust with rustup: https://rustup.rs");
+pub(crate) const CARGO_MESSAGE: &str = "Install Rust with rustup: https://rustup.rs";
+
+pub const CARGO: Dependency = Dependency::tool_with_message("cargo", CARGO_MESSAGE);
 
 #[derive(Debug)]
 pub struct MissingDependency {

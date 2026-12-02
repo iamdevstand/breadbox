@@ -6,13 +6,6 @@ use crate::project::ProjectSnapshot;
 
 const NAMESPACE_PREFIXES: [&str; 3] = ["config:", "manifest:", "build:"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum FormatsInterpolation {
-    None,
-    ConfigOnly,
-    Snapshot,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Conversion {
     String,
@@ -71,39 +64,6 @@ pub(crate) fn expand(
     };
     let mut visiting = Vec::new();
     expand_value(root, root_label, &context, &mut visiting)
-}
-
-pub(crate) fn expand_formats_config_only(root: &mut toml::Value, root_label: &str) -> Result<()> {
-    let context = ExpansionContext {
-        raw: root.clone(),
-        snapshot: None,
-    };
-    if let Some(formats) = root.get_mut("formats") {
-        let mut visiting = Vec::new();
-        expand_value(
-            formats,
-            &format!("{root_label}.formats"),
-            &context,
-            &mut visiting,
-        )?;
-    }
-    Ok(())
-}
-
-pub(crate) fn formats_requirement(
-    root: &toml::Value,
-    root_label: &str,
-) -> Result<FormatsInterpolation> {
-    let Some(formats) = root.get("formats") else {
-        return Ok(FormatsInterpolation::None);
-    };
-    let mut visiting = Vec::new();
-    requirement_for_value(
-        formats,
-        root,
-        &mut visiting,
-        &format!("{root_label}.formats"),
-    )
 }
 
 fn expand_value(
@@ -474,105 +434,6 @@ fn join_array(items: &[toml::Value], token: &str) -> Result<String> {
 
 fn path_string(path: &Path) -> String {
     path.to_string_lossy().into_owned()
-}
-
-fn requirement_for_value(
-    value: &toml::Value,
-    raw: &toml::Value,
-    visiting: &mut Vec<String>,
-    path: &str,
-) -> Result<FormatsInterpolation> {
-    match value {
-        toml::Value::String(text) => requirement_for_string(text, raw, visiting, path),
-        toml::Value::Array(items) => {
-            let mut result = FormatsInterpolation::None;
-            for (index, item) in items.iter().enumerate() {
-                result = result.max(requirement_for_value(
-                    item,
-                    raw,
-                    visiting,
-                    &format!("{path}[{index}]"),
-                )?);
-            }
-            Ok(result)
-        }
-        toml::Value::Table(table) => {
-            let mut result = FormatsInterpolation::None;
-            for (key, item) in table.iter() {
-                result = result.max(requirement_for_value(
-                    item,
-                    raw,
-                    visiting,
-                    &format!("{path}.{key}"),
-                )?);
-            }
-            Ok(result)
-        }
-        _ => Ok(FormatsInterpolation::None),
-    }
-}
-
-fn requirement_for_string(
-    input: &str,
-    raw: &toml::Value,
-    visiting: &mut Vec<String>,
-    path: &str,
-) -> Result<FormatsInterpolation> {
-    let mut result = FormatsInterpolation::None;
-    visit_tokens(path, input, |token| {
-        let token = Token::parse(token);
-        if token.key.starts_with("manifest:") || token.key.starts_with("build:") {
-            result = FormatsInterpolation::Snapshot;
-            return Ok(());
-        }
-        let Some(key) = token.key.strip_prefix("config:") else {
-            return Ok(());
-        };
-        result = result.max(FormatsInterpolation::ConfigOnly);
-
-        let full = format!("config:{key}");
-        if visiting.iter().any(|entry| entry == &full) {
-            return Ok(());
-        }
-        let Ok(value) = lookup_config(raw, key) else {
-            return Ok(());
-        };
-        visiting.push(full);
-        result = result.max(requirement_for_value(
-            value,
-            raw,
-            visiting,
-            &format!("config:{key}"),
-        )?);
-        visiting.pop();
-        Ok(())
-    })?;
-    Ok(result)
-}
-
-fn visit_tokens<'a>(
-    path: &str,
-    input: &'a str,
-    mut visit: impl FnMut(&'a str) -> Result<()>,
-) -> Result<()> {
-    let mut rest = input;
-    while let Some(start) = rest.find("${") {
-        let run = dollar_run_before(rest, start) + 1;
-        let tail = &rest[start + 2..];
-        let end = find_token_end(tail);
-        if end.is_none() && is_recognized_token(tail) && !run.is_multiple_of(2) {
-            bail!("{path}: unterminated interpolation token in '{input}'");
-        }
-        let Some(end) = end else {
-            break;
-        };
-        let token = &tail[..end];
-        if is_recognized_token(token) && !run.is_multiple_of(2) {
-            visit(token)?;
-        }
-        rest = &tail[end + 1..];
-    }
-    Ok(())
 }
 
 fn dollar_run_before(text: &str, index: usize) -> usize {
@@ -964,66 +825,23 @@ mixed = "${manifest:version} $${manifest:version} $$${manifest:version}"
     }
 
     #[test]
-    fn formats_config_only_expands_only_formats() {
-        let mut root = parse(
+    fn components_expand_typed_config_values() {
+        let root = expand_toml(
             r#"
-app-name = "Demo"
-
-[linux]
-description-long = "${manifest:version}"
-
 [formats.deb]
-extra-depends = ["${config:app-name}"]
+shlibdeps = true
+
+[components.browser-registration]
+enabled = "${config:formats.deb.shlibdeps|bool}"
 "#,
-        );
-
-        expand_formats_config_only(&mut root, "test.toml").unwrap();
-
-        assert_eq!(
-            get(&root, &["formats", "deb", "extra-depends"]),
-            &array(&[string("Demo")])
-        );
-        assert_eq!(
-            get(&root, &["linux", "description-long"]),
-            &string("${manifest:version}")
-        );
-    }
-
-    #[test]
-    fn formats_requirement_classifies_tokens() {
-        let none = parse("[formats.deb]\nextra-depends = [\"ca-certificates\"]");
-        let config_only =
-            parse("app-name = \"Demo\"\n[formats.deb]\nextra-depends = [\"${config:app-name}\"]");
-        let config_to_snapshot = parse(
-            "app-name = \"${manifest:package-name}\"\n[formats.deb]\nextra-depends = [\"${config:app-name}\"]",
-        );
-        let manifest = parse("[formats.deb]\nextra-depends = [\"${manifest:version}\"]");
-        let build = parse("[formats.deb]\nextra-depends = [\"${build:profile}\"]");
-        let escaped = parse("[formats.deb]\nextra-depends = [\"$${manifest:version}\"]");
+            None,
+        )
+        .unwrap();
 
         assert_eq!(
-            formats_requirement(&none, "test.toml").unwrap(),
-            FormatsInterpolation::None
+            get(&root, &["components", "browser-registration", "enabled"]),
+            &toml::Value::Boolean(true)
         );
-        assert_eq!(
-            formats_requirement(&config_only, "test.toml").unwrap(),
-            FormatsInterpolation::ConfigOnly
-        );
-        assert_eq!(
-            formats_requirement(&config_to_snapshot, "test.toml").unwrap(),
-            FormatsInterpolation::Snapshot
-        );
-        assert_eq!(
-            formats_requirement(&manifest, "test.toml").unwrap(),
-            FormatsInterpolation::Snapshot
-        );
-        assert_eq!(
-            formats_requirement(&build, "test.toml").unwrap(),
-            FormatsInterpolation::Snapshot
-        );
-        assert_eq!(
-            formats_requirement(&escaped, "test.toml").unwrap(),
-            FormatsInterpolation::None
-        );
+        let _: crate::config::BreadboxConfig = root.try_into().unwrap();
     }
 }

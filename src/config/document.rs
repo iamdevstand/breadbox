@@ -3,10 +3,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
 
-use crate::formats::FormatsConfig;
 use crate::project::ProjectSnapshot;
 
-use super::interpolation::{self, FormatsInterpolation};
+use super::interpolation;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ConfigDocument {
@@ -36,31 +35,11 @@ impl ConfigDocument {
             .with_context(|| format!("cannot interpolate config: {}", self.display()))
     }
 
-    pub(crate) fn interpolate_formats_config_only(&mut self) -> Result<()> {
-        let root_label = self.root_label();
-        interpolation::expand_formats_config_only(&mut self.value, &root_label)
-            .with_context(|| format!("cannot interpolate config: {}", self.display()))
-    }
-
     pub(crate) fn deserialize<T: DeserializeOwned>(&self) -> Result<T> {
         self.value
             .clone()
             .try_into()
             .with_context(|| format!("cannot parse config: {}", self.display()))
-    }
-
-    pub(crate) fn formats(&self) -> Result<FormatsConfig> {
-        match self.value.get("formats") {
-            Some(value) => value
-                .clone()
-                .try_into()
-                .with_context(|| format!("invalid [formats] in config: {}", self.display())),
-            None => Ok(FormatsConfig::default()),
-        }
-    }
-
-    pub(crate) fn formats_interpolation(&self) -> Result<FormatsInterpolation> {
-        interpolation::formats_requirement(&self.value, &self.root_label())
     }
 
     fn display(&self) -> String {
