@@ -11,11 +11,10 @@ use crate::build_config::BuildConfig;
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
-use crate::formats::Format;
-use crate::formats::config::FormatsConfig;
 use crate::formats::util;
+use crate::formats::{Format, FormatsConfig, Host};
 use crate::linux::install::FileRole;
-use crate::linux::{self, install as linux_install, staging};
+use crate::linux::{install as linux_install, staging};
 use crate::output;
 use crate::pipeline::{self, BuildContext};
 
@@ -34,7 +33,7 @@ const NAMCAP: Dependency = Dependency::tool_with_message(
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-struct Config {
+pub(crate) struct Config {
     extra_depends: Vec<String>,
     namcap: bool,
 }
@@ -59,18 +58,25 @@ impl Config {
     }
 }
 
-pub(super) static FORMAT: Format = Format {
+pub(crate) const SPEC: Format = Format {
     name: "pkg",
     description: "Build an Arch Linux package",
-    hosts: &["linux"],
-    capabilities: &[linux::LINUX_PACKAGE],
+    host: Host::Linux,
     install_targets: &[linux_install::TARGET],
-    validate_manifest,
-    validate_config,
-    build,
+    validate_manifest: Some(validate_pkg_manifest),
+    validate_config: Some(validate_config),
+    build: build_pkg,
     dependencies: &[MAKEPKG, FAKEROOT],
-    config_dependencies,
+    config_dependencies: Some(config_dependencies),
 };
+
+fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
+    config.formats.pkg.validate()
+}
+
+fn config_dependencies(formats: &FormatsConfig) -> &'static [Dependency] {
+    if formats.pkg.namcap { &[NAMCAP] } else { &[] }
+}
 
 pub(crate) fn package_name(name: &str) -> Result<String> {
     util::sanitize_package_name(
@@ -81,7 +87,7 @@ pub(crate) fn package_name(name: &str) -> Result<String> {
     )
 }
 
-fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
+fn validate_pkg_manifest(manifest: &CargoManifest) -> Result<()> {
     package_name(&manifest.package_name)?;
     pkg_version(&manifest.version)?;
     util::validate_control_field(
@@ -110,23 +116,7 @@ fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
     )
 }
 
-fn validate_config(breadbox: &BreadboxConfig, _root: &Path) -> Result<()> {
-    pkg_config(&breadbox.formats)?.validate()
-}
-
-fn pkg_config(format_configs: &FormatsConfig) -> Result<Config> {
-    Ok(format_configs.section("pkg")?.unwrap_or_default())
-}
-
-fn config_dependencies(format_configs: &FormatsConfig) -> Result<&'static [Dependency]> {
-    if pkg_config(format_configs)?.namcap {
-        Ok(&[NAMCAP])
-    } else {
-        Ok(&[])
-    }
-}
-
-fn build(context: &BuildContext) -> Result<PathBuf> {
+fn build_pkg(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
     let name = package_name(&config.manifest.package_name)?;
@@ -173,7 +163,7 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
     let source = find_package(&artifact_dir, &expected)
         .or_else(|| find_package(&work_dir, &expected))
         .with_context(|| format!("makepkg produced no package for {name} {version}-1"))?;
-    if pkg_config(&config.breadbox.formats)?.namcap {
+    if config.breadbox.formats.pkg.namcap {
         run_namcap(&source)?;
     }
     let destination = config.out_dir.join(&expected);
@@ -275,7 +265,7 @@ fn pkgbuild(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .context("[package].license is required for pkg builds")?;
-    let format_config = pkg_config(&config.breadbox.formats)?;
+    let format_config = &config.breadbox.formats.pkg;
     if format_config.namcap
         && config
             .manifest

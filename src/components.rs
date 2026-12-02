@@ -1,5 +1,5 @@
-pub(crate) mod browser_registration;
-pub(crate) mod license;
+mod browser_registration;
+mod license;
 
 use std::path::Path;
 
@@ -12,55 +12,48 @@ use crate::formats::Format;
 use crate::linux::desktop::DesktopEntries;
 use crate::linux::staging::StagedInstallFile;
 
+static COMPONENTS: &[Component] = &[browser_registration::SPEC, license::SPEC];
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ComponentsConfig {
-    pub browser_registration: browser_registration::Config,
-    pub license: license::Config,
+pub(crate) struct ComponentsConfig {
+    pub(crate) browser_registration: browser_registration::Config,
+    pub(crate) license: license::Config,
 }
 
-pub(crate) trait Component: Sync {
-    fn enabled(&self, config: &BuildConfig) -> bool;
+type ValidateFn = fn(&BreadboxConfig, &Path, &[Format]) -> Result<()>;
+type PrepareFn = fn(&BuildConfig, &Path) -> Result<()>;
+type StageLinuxFn = fn(&BuildConfig, &Path, Format, &mut Vec<StagedInstallFile>) -> Result<()>;
+type DesktopEntriesFn = fn(&BuildConfig, &mut DesktopEntries) -> Result<()>;
 
-    fn validate(&self, _config: &BreadboxConfig, _root: &Path, _formats: &[Format]) -> Result<()> {
-        Ok(())
-    }
-
-    fn prepare(&self, _config: &BuildConfig, _temp: &Path) -> Result<()> {
-        Ok(())
-    }
-
-    fn stage_linux(
-        &self,
-        _config: &BuildConfig,
-        _root: &Path,
-        _format: Format,
-        _files: &mut Vec<StagedInstallFile>,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn desktop_entries(&self, _config: &BuildConfig, _entries: &mut DesktopEntries) -> Result<()> {
-        Ok(())
-    }
+#[derive(Clone, Copy)]
+struct Component {
+    enabled: fn(&ComponentsConfig) -> bool,
+    validate: Option<ValidateFn>,
+    prepare: Option<PrepareFn>,
+    stage_linux: Option<StageLinuxFn>,
+    desktop_entries: Option<DesktopEntriesFn>,
 }
 
-static COMPONENTS: &[&dyn Component] = &[
-    &browser_registration::BrowserRegistration,
-    &license::License,
-];
+fn enabled_components(components: &ComponentsConfig) -> impl Iterator<Item = &'static Component> {
+    COMPONENTS
+        .iter()
+        .filter(|component| (component.enabled)(components))
+}
 
 pub(crate) fn validate(config: &BreadboxConfig, root: &Path, formats: &[Format]) -> Result<()> {
-    for component in COMPONENTS {
-        component.validate(config, root, formats)?;
+    for component in enabled_components(&config.components) {
+        if let Some(validate) = component.validate {
+            validate(config, root, formats)?;
+        }
     }
     Ok(())
 }
 
 pub(crate) fn prepare(config: &BuildConfig, temp: &Path) -> Result<()> {
-    for component in COMPONENTS {
-        if component.enabled(config) {
-            component.prepare(config, temp)?;
+    for component in enabled_components(&config.breadbox.components) {
+        if let Some(prepare) = component.prepare {
+            prepare(config, temp)?;
         }
     }
     Ok(())
@@ -72,18 +65,18 @@ pub(crate) fn stage_linux(
     format: Format,
     files: &mut Vec<StagedInstallFile>,
 ) -> Result<()> {
-    for component in COMPONENTS {
-        if component.enabled(config) {
-            component.stage_linux(config, root, format, files)?;
+    for component in enabled_components(&config.breadbox.components) {
+        if let Some(stage_linux) = component.stage_linux {
+            stage_linux(config, root, format, files)?;
         }
     }
     Ok(())
 }
 
 pub(crate) fn desktop_entries(config: &BuildConfig, entries: &mut DesktopEntries) -> Result<()> {
-    for component in COMPONENTS {
-        if component.enabled(config) {
-            component.desktop_entries(config, entries)?;
+    for component in enabled_components(&config.breadbox.components) {
+        if let Some(desktop_entries) = component.desktop_entries {
+            desktop_entries(config, entries)?;
         }
     }
     Ok(())

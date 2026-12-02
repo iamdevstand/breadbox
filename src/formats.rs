@@ -4,95 +4,74 @@ use std::str::FromStr;
 
 use anyhow::{Result, bail};
 use clap::ValueEnum;
+use serde::Deserialize;
 
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::{CARGO, Dependency};
-use crate::formats::config::FormatsConfig;
 use crate::install::InstallTarget;
 use crate::pipeline::BuildContext;
 
 mod appimage;
-pub(crate) mod config;
 pub(crate) mod deb;
 pub(crate) mod pkg;
 mod raw;
 mod rpm;
 mod util;
 
-static FORMATS: &[Format] = &[
-    appimage::FORMAT,
-    deb::FORMAT,
-    pkg::FORMAT,
-    raw::FORMAT,
-    rpm::FORMAT,
-];
+static FORMATS: &[Format] = &[appimage::SPEC, deb::SPEC, pkg::SPEC, raw::SPEC, rpm::SPEC];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Capability(&'static str);
-
-impl Capability {
-    pub(crate) const fn new(name: &'static str) -> Self {
-        Self(name)
-    }
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub(crate) struct FormatsConfig {
+    pub(crate) deb: deb::Config,
+    pub(crate) pkg: pkg::Config,
+    pub(crate) rpm: rpm::Config,
+    pub(crate) raw: raw::Config,
+    pub(crate) appimage: appimage::Config,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Host {
+    Any,
+    Linux,
+}
+
+type ValidateManifestFn = fn(&CargoManifest) -> Result<()>;
+type ValidateConfigFn = fn(&BreadboxConfig, &Path) -> Result<()>;
+type BuildFn = fn(&BuildContext) -> Result<PathBuf>;
+type ConfigDependenciesFn = fn(&FormatsConfig) -> &'static [Dependency];
+
 #[derive(Clone, Copy)]
-pub struct Format {
-    name: &'static str,
-    description: &'static str,
-    hosts: &'static [&'static str],
-    capabilities: &'static [Capability],
-    install_targets: &'static [InstallTarget],
-    validate_manifest: fn(&CargoManifest) -> Result<()>,
-    validate_config: fn(&BreadboxConfig, &Path) -> Result<()>,
-    build: fn(&BuildContext) -> Result<PathBuf>,
-    dependencies: &'static [Dependency],
-    config_dependencies: fn(&FormatsConfig) -> Result<&'static [Dependency]>,
+pub(crate) struct Format {
+    pub(crate) name: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) host: Host,
+    pub(crate) install_targets: &'static [InstallTarget],
+    pub(crate) validate_manifest: Option<ValidateManifestFn>,
+    pub(crate) validate_config: Option<ValidateConfigFn>,
+    pub(crate) build: BuildFn,
+    pub(crate) dependencies: &'static [Dependency],
+    pub(crate) config_dependencies: Option<ConfigDependenciesFn>,
 }
 
 impl Format {
-    pub(crate) fn name(self) -> &'static str {
-        self.name
-    }
-
     pub(crate) fn supports_host(self) -> bool {
-        self.hosts.is_empty() || self.hosts.contains(&std::env::consts::OS)
-    }
-
-    pub(crate) fn host_label(self) -> &'static str {
-        if self.hosts.is_empty() {
-            "any"
-        } else {
-            self.hosts[0]
+        match self.host {
+            Host::Any => true,
+            Host::Linux => std::env::consts::OS == "linux",
         }
     }
 
-    pub(crate) fn has_capability(self, capability: Capability) -> bool {
-        self.capabilities.contains(&capability)
+    pub(crate) fn host_label(self) -> &'static str {
+        match self.host {
+            Host::Any => "any",
+            Host::Linux => "linux",
+        }
     }
 
-    pub(crate) fn install_targets(self) -> &'static [InstallTarget] {
-        self.install_targets
-    }
-
-    pub(crate) fn dependencies(self) -> &'static [Dependency] {
-        self.dependencies
-    }
-
-    pub(crate) fn config_dependencies(
-        self,
-        format_configs: &FormatsConfig,
-    ) -> Result<&'static [Dependency]> {
-        (self.config_dependencies)(format_configs)
-    }
-
-    pub(crate) fn validate_manifest(self, manifest: &CargoManifest) -> Result<()> {
-        (self.validate_manifest)(manifest)
-    }
-
-    pub(crate) fn validate_config(self, config: &BreadboxConfig, root: &Path) -> Result<()> {
-        (self.validate_config)(config, root)
+    pub(crate) fn is_linux_package(self) -> bool {
+        self.host == Host::Linux
     }
 
     pub(crate) fn build(self, context: &BuildContext) -> Result<PathBuf> {
@@ -171,7 +150,9 @@ impl ValueEnum for Format {
 
 pub(crate) fn validate_manifest(manifest: &CargoManifest, formats: &[Format]) -> Result<()> {
     for format in formats {
-        format.validate_manifest(manifest)?;
+        if let Some(validate_manifest) = format.validate_manifest {
+            validate_manifest(manifest)?;
+        }
     }
     Ok(())
 }
@@ -181,20 +162,19 @@ pub(crate) fn validate_config(
     formats: &[Format],
     root: &Path,
 ) -> Result<()> {
-    config.formats.validate()?;
     for format in formats {
-        format.validate_config(config, root)?;
+        if let Some(validate_config) = format.validate_config {
+            validate_config(config, root)?;
+        }
     }
-    if has_capability(formats, crate::linux::LINUX_PACKAGE) {
+    if has_linux_package(formats) {
         crate::linux::config::validate(config, root)?;
     }
     Ok(())
 }
 
-pub(crate) fn has_capability(formats: &[Format], capability: Capability) -> bool {
-    formats
-        .iter()
-        .any(|format| format.has_capability(capability))
+pub(crate) fn has_linux_package(formats: &[Format]) -> bool {
+    formats.iter().any(|format| format.is_linux_package())
 }
 
 pub(crate) fn host_supported_formats() -> Vec<Format> {
@@ -208,7 +188,7 @@ pub(crate) fn host_supported_formats() -> Vec<Format> {
 pub(crate) fn host_formats_help() -> String {
     let formats = host_supported_formats()
         .iter()
-        .map(|format| format.name())
+        .map(|format| format.name)
         .collect::<Vec<_>>()
         .join(", ");
     format!("Formats supported on this host: {formats}")
@@ -217,7 +197,7 @@ pub(crate) fn host_formats_help() -> String {
 pub(crate) fn install_targets(formats: &[Format]) -> Vec<InstallTarget> {
     let mut targets = Vec::new();
     for format in formats {
-        for target in format.install_targets() {
+        for target in format.install_targets {
             if !targets.contains(target) {
                 targets.push(*target);
             }
@@ -226,27 +206,32 @@ pub(crate) fn install_targets(formats: &[Format]) -> Vec<InstallTarget> {
     targets
 }
 
-fn no_config_dependencies(_format_configs: &FormatsConfig) -> Result<&'static [Dependency]> {
-    Ok(&[])
+pub(crate) fn static_dependencies(formats: &[Format]) -> Vec<Dependency> {
+    let mut dependencies = vec![CARGO];
+    for format in formats {
+        dependencies.extend_from_slice(format.dependencies);
+    }
+    dependencies
 }
 
 pub(crate) fn required_dependencies(
     formats: &[Format],
     format_configs: &FormatsConfig,
-) -> Result<Vec<Dependency>> {
-    let mut dependencies = vec![CARGO];
+) -> Vec<Dependency> {
+    let mut dependencies = static_dependencies(formats);
     for format in formats {
-        dependencies.extend_from_slice(format.dependencies());
-        dependencies.extend_from_slice(format.config_dependencies(format_configs)?);
+        if let Some(config_dependencies) = format.config_dependencies {
+            dependencies.extend_from_slice(config_dependencies(format_configs));
+        }
     }
-    Ok(dependencies)
+    dependencies
 }
 
 pub(crate) fn resolve_selected(formats: &[Format]) -> Result<Vec<Format>> {
     if formats.is_empty() {
         let available = host_supported_formats()
             .iter()
-            .map(|format| format.name())
+            .map(|format| format.name)
             .collect::<Vec<_>>()
             .join(", ");
         bail!(
@@ -258,7 +243,7 @@ pub(crate) fn resolve_selected(formats: &[Format]) -> Result<Vec<Format>> {
     let unsupported = formats
         .iter()
         .filter(|format| !format.supports_host())
-        .map(|format| format!("{} (requires {})", format.name(), format.host_label()))
+        .map(|format| format!("{} (requires {})", format.name, format.host_label()))
         .collect::<Vec<_>>();
     if !unsupported.is_empty() {
         bail!(

@@ -66,7 +66,7 @@ impl Drop for TempDir {
 
 pub fn run(config: &BuildConfig) -> Result<()> {
     let mut report = BuildReport::new(
-        config.formats.iter().map(|format| format.name()),
+        config.formats.iter().map(|format| format.name),
         config.tests_enabled(),
     );
     let result = run_steps(config, &mut report);
@@ -149,17 +149,17 @@ fn run_steps(config: &BuildConfig, report: &mut BuildReport) -> Result<()> {
                 temp: &temp_path,
                 format: *format,
             };
-            let result = step(report, StepRef::Format(format.name()), || {
+            let result = step(report, StepRef::Format(format.name), || {
                 format.build(&context)
             });
             match result {
-                Ok(path) => report.artifact(format.name(), &path),
+                Ok(path) => report.artifact(format.name, &path),
                 Err(error) => {
                     if cancel::is_interrupted(&error) {
                         return Err(error);
                     }
                     format_failed = true;
-                    failed.push((format.name(), error));
+                    failed.push((format.name, error));
                 }
             }
         }
@@ -207,7 +207,7 @@ fn short_error(error: &anyhow::Error) -> String {
 }
 
 fn check_dependencies(config: &BuildConfig) -> Result<()> {
-    let dependencies = required_dependencies(&config.formats, &config.breadbox.formats)?;
+    let dependencies = required_dependencies(&config.formats, &config.breadbox.formats);
     dependencies::require(&config.project_root, &dependencies)
 }
 

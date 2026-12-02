@@ -221,7 +221,7 @@ pub(crate) fn config_summary(config: &BuildConfig, mode: ConfigSummaryMode) {
     let formats = config
         .formats
         .iter()
-        .map(|format| format.name())
+        .map(|format| format.name)
         .collect::<Vec<_>>()
         .join(", ");
     let heading = match mode {

@@ -45,7 +45,8 @@ impl BuildConfig {
         let formats = crate::formats::resolve_selected(formats)?;
 
         dependencies::require(&resolved_paths.project_root, &[dependencies::CARGO])?;
-        let snapshot = ProjectSnapshot::resolve(paths, &profile, out_dir)?;
+        let snapshot =
+            ProjectSnapshot::resolve_with_paths(resolved_paths.clone(), &profile, out_dir)?;
         crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let breadbox = snapshot.breadbox_config()?;
         let test_mode = test_mode.unwrap_or(breadbox.tests.mode);

@@ -9,7 +9,7 @@ use crate::arch::Arch;
 use crate::build_config::BuildConfig;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
-use crate::formats::{Format, no_config_dependencies};
+use crate::formats::{Format, Host};
 use crate::linux;
 use crate::linux::install;
 use crate::linux::staging;
@@ -20,29 +20,23 @@ const WGET: Dependency = Dependency::tool_with_message("wget", "Install wget");
 const SHA256SUM: Dependency = Dependency::tool_with_message("sha256sum", "Install coreutils");
 const LINUXDEPLOY_RELEASE: &str = "1-alpha-20251107-1";
 
-pub(super) static FORMAT: Format = Format {
-    name: "appimage",
-    description: "Build a Linux AppImage bundle",
-    hosts: &["linux"],
-    capabilities: &[linux::LINUX_PACKAGE],
-    install_targets: &[install::TARGET],
-    validate_manifest,
-    validate_config,
-    build,
-    dependencies: &[WGET, SHA256SUM],
-    config_dependencies: no_config_dependencies,
-};
-
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-struct Config {}
+pub(crate) struct Config {}
 
-fn validate_manifest(_manifest: &crate::cargo_manifest::CargoManifest) -> Result<()> {
-    Ok(())
-}
+pub(crate) const SPEC: Format = Format {
+    name: "appimage",
+    description: "Build a Linux AppImage bundle",
+    host: Host::Linux,
+    install_targets: &[install::TARGET],
+    validate_manifest: None,
+    validate_config: Some(validate_config),
+    build: build_appimage,
+    dependencies: &[WGET, SHA256SUM],
+    config_dependencies: None,
+};
 
 fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
-    let _: Option<Config> = config.formats.section("appimage")?;
     let icons = config.linux.resolved_icons(root)?;
     if icons.is_empty() {
         bail!("appimage requires at least one linux.icons entry");
@@ -57,7 +51,7 @@ fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build(context: &BuildContext) -> Result<PathBuf> {
+fn build_appimage(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
     let desktop_icon = desktop

@@ -12,11 +12,10 @@ use crate::build_config::BuildConfig;
 use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
-use crate::formats::Format;
-use crate::formats::config::FormatsConfig;
 use crate::formats::util;
+use crate::formats::{Format, FormatsConfig, Host};
 use crate::linux::install::FileRole;
-use crate::linux::{self, install as linux_install, staging};
+use crate::linux::{install as linux_install, staging};
 use crate::output;
 use crate::pipeline::{self, BuildContext};
 
@@ -29,7 +28,7 @@ const SHLIBDEPS_STAGING_WARNING: &str =
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-struct Config {
+pub(crate) struct Config {
     extra_depends: Vec<String>,
     shlibdeps: bool,
     section: Option<String>,
@@ -71,18 +70,29 @@ impl Config {
     }
 }
 
-pub(super) static FORMAT: Format = Format {
+pub(crate) const SPEC: Format = Format {
     name: "deb",
     description: "Build a Debian package",
-    hosts: &["linux"],
-    capabilities: &[linux::LINUX_PACKAGE],
+    host: Host::Linux,
     install_targets: &[linux_install::TARGET],
-    validate_manifest,
-    validate_config,
-    build,
+    validate_manifest: Some(validate_deb_manifest),
+    validate_config: Some(validate_config),
+    build: build_deb,
     dependencies: &[DPKG_DEB],
-    config_dependencies,
+    config_dependencies: Some(config_dependencies),
 };
+
+fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
+    config.formats.deb.validate()
+}
+
+fn config_dependencies(formats: &FormatsConfig) -> &'static [Dependency] {
+    if formats.deb.shlibdeps {
+        &[DPKG_SHLIBDEPS]
+    } else {
+        &[]
+    }
+}
 
 pub(crate) fn package_name(name: &str) -> Result<String> {
     util::sanitize_package_name(
@@ -96,7 +106,7 @@ pub(crate) fn package_name(name: &str) -> Result<String> {
     )
 }
 
-fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
+fn validate_deb_manifest(manifest: &CargoManifest) -> Result<()> {
     package_name(&manifest.package_name)?;
     util::validate_control_field(
         "[package].description",
@@ -118,23 +128,7 @@ fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
     )
 }
 
-fn validate_config(breadbox: &BreadboxConfig, _root: &Path) -> Result<()> {
-    deb_config(&breadbox.formats)?.validate()
-}
-
-fn deb_config(format_configs: &FormatsConfig) -> Result<Config> {
-    Ok(format_configs.section("deb")?.unwrap_or_default())
-}
-
-fn config_dependencies(format_configs: &FormatsConfig) -> Result<&'static [Dependency]> {
-    if deb_config(format_configs)?.shlibdeps {
-        Ok(&[DPKG_SHLIBDEPS])
-    } else {
-        Ok(&[])
-    }
-}
-
-fn build(context: &BuildContext) -> Result<PathBuf> {
+fn build_deb(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let package = package_name(&config.manifest.package_name)?;
     let version = debian_version(&config.manifest.version);
@@ -150,7 +144,7 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
 
     let desktop = crate::linux::desktop::generate(config)?;
     let staged = staging::stage(&stage, config, &desktop.contents, context.format)?;
-    let deb_settings = deb_config(&config.breadbox.formats)?;
+    let deb_settings = &config.breadbox.formats.deb;
     let extra_depends = deb_settings.extra_depends();
     let depends = if deb_settings.shlibdeps {
         let binaries = elf_paths(&staged)?;

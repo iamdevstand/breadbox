@@ -1,13 +1,17 @@
+mod document;
+mod interpolation;
+
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Deserialize;
 
+pub(crate) use document::ConfigDocument;
+pub(crate) use interpolation::FormatsInterpolation;
+
 use crate::components::ComponentsConfig;
-use crate::formats::Format;
-use crate::formats::config::FormatsConfig;
+use crate::formats::{Format, FormatsConfig};
 use crate::install::InstallConfig;
-use crate::interpolation::expand;
 use crate::linux::config::LinuxConfig;
 use crate::project::ProjectSnapshot;
 use crate::test_gate::TestConfig;
@@ -25,19 +29,12 @@ pub struct BreadboxConfig {
 
 impl BreadboxConfig {
     pub fn load(path: Option<&Path>, snapshot: &ProjectSnapshot) -> Result<Self> {
-        let Some(path) = path else {
+        let Some(mut document) = ConfigDocument::load(path)? else {
             return Ok(Self::default());
         };
 
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("cannot read config: {}", path.display()))?;
-        let mut raw: toml::Value = toml::from_str(&text)
-            .with_context(|| format!("cannot parse config: {}", path.display()))?;
-        expand(&mut raw, snapshot)
-            .with_context(|| format!("cannot interpolate config: {}", path.display()))?;
-        let config: Self = raw
-            .try_into()
-            .with_context(|| format!("cannot parse config: {}", path.display()))?;
+        document.interpolate(snapshot)?;
+        let config: Self = document.deserialize()?;
         config.install.validate()?;
         Ok(config)
     }

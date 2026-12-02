@@ -95,7 +95,7 @@ fn display_list<T: AsRef<str>>(values: &[T]) -> String {
 fn display_host_formats() -> String {
     let mut names = crate::formats::host_supported_formats()
         .iter()
-        .map(|format| format.name())
+        .map(|format| format.name)
         .collect::<Vec<_>>();
     names.sort_unstable();
     display_list(&names)

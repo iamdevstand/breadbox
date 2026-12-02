@@ -136,6 +136,14 @@ pub(crate) struct ProjectSnapshot {
 impl ProjectSnapshot {
     pub(crate) fn resolve(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<Self> {
         let paths = ResolvedPaths::resolve(paths)?;
+        Self::resolve_with_paths(paths, profile, out_dir)
+    }
+
+    pub(crate) fn resolve_with_paths(
+        paths: ResolvedPaths,
+        profile: &str,
+        out_dir: Option<&Path>,
+    ) -> Result<Self> {
         let manifest = CargoManifest::load(&paths.manifest_path)?;
         let arch = Arch::detect()?;
         let out_dir = resolve_out_dir(&paths.project_root, out_dir);

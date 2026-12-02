@@ -1,46 +1,30 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use crate::cargo_manifest::CargoManifest;
-use crate::config::BreadboxConfig;
-use crate::formats::{Format, no_config_dependencies};
+use crate::formats::{Format, Host};
 #[cfg(unix)]
 use crate::linux::install::set_executable;
 use crate::pipeline::BuildContext;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-struct Config {}
+pub(crate) struct Config {}
 
-pub(super) static FORMAT: Format = Format {
+pub(crate) const SPEC: Format = Format {
     name: "raw",
     description: "Build the binary without packaging",
-    hosts: &[],
-    capabilities: &[],
+    host: Host::Any,
     install_targets: &[],
-    validate_manifest,
-    validate_config,
-    build,
+    validate_manifest: None,
+    validate_config: None,
+    build: build_raw,
     dependencies: &[],
-    config_dependencies: no_config_dependencies,
+    config_dependencies: None,
 };
 
-fn validate_manifest(_manifest: &CargoManifest) -> Result<()> {
-    Ok(())
-}
-
-fn validate_config(breadbox: &BreadboxConfig, _root: &Path) -> Result<()> {
-    let _config = raw_config(breadbox)?;
-    Ok(())
-}
-
-fn raw_config(breadbox: &BreadboxConfig) -> Result<Config> {
-    Ok(breadbox.formats.section("raw")?.unwrap_or_default())
-}
-
-fn build(context: &BuildContext) -> Result<PathBuf> {
+fn build_raw(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let manifest = &config.manifest;
 

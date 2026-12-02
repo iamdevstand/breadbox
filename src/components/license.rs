@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::build_config::BuildConfig;
-use crate::components::Component;
+use crate::components::{Component, ComponentsConfig};
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
 use crate::linux::install::FileRole;
@@ -14,73 +14,76 @@ use crate::project::resolve_path;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct Config {
-    pub license_file: Option<String>,
+pub(crate) struct Config {
+    license_file: Option<String>,
 }
 
-pub struct License;
+pub(super) const SPEC: Component = Component {
+    enabled,
+    validate: Some(validate),
+    prepare: None,
+    stage_linux: Some(stage_linux),
+    desktop_entries: None,
+};
 
-impl Component for License {
-    fn enabled(&self, config: &BuildConfig) -> bool {
-        config.breadbox.components.license.license_file.is_some()
+fn enabled(components: &ComponentsConfig) -> bool {
+    components.license.license_file.is_some()
+}
+
+fn validate(config: &BreadboxConfig, root: &Path, formats: &[Format]) -> Result<()> {
+    if !crate::formats::has_linux_package(formats) {
+        return Ok(());
     }
+    let _ = resolve_license_file(&config.components.license, root)?;
+    Ok(())
+}
 
-    fn validate(&self, config: &BreadboxConfig, root: &Path, formats: &[Format]) -> Result<()> {
-        if !crate::formats::has_capability(formats, crate::linux::LINUX_PACKAGE) {
-            return Ok(());
+fn stage_linux(
+    config: &BuildConfig,
+    root: &Path,
+    format: Format,
+    files: &mut Vec<StagedInstallFile>,
+) -> Result<()> {
+    let Some(source) =
+        resolve_license_file(&config.breadbox.components.license, &config.project_root)?
+    else {
+        return Ok(());
+    };
+    let Some(name) = source.file_name() else {
+        bail!("components.license.license-file has no filename");
+    };
+
+    let destination = match format.name {
+        "rpm" => root
+            .join("usr/share/licenses")
+            .join(&config.manifest.package_name)
+            .join(name),
+        "appimage" => root.join(name),
+        "deb" => root
+            .join("usr/share/doc")
+            .join(crate::formats::deb::package_name(
+                &config.manifest.package_name,
+            )?)
+            .join("copyright"),
+        "pkg" => root
+            .join("usr/share/licenses")
+            .join(crate::formats::pkg::package_name(
+                &config.manifest.package_name,
+            )?)
+            .join(name),
+        other if format.is_linux_package() => {
+            bail!("license component has no layout for format '{other}'")
         }
-        let _ = resolve_license_file(&config.components.license, root)?;
-        Ok(())
+        _ => return Ok(()),
+    };
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create directory: {}", parent.display()))?;
     }
-
-    fn stage_linux(
-        &self,
-        config: &BuildConfig,
-        root: &Path,
-        format: Format,
-        files: &mut Vec<StagedInstallFile>,
-    ) -> Result<()> {
-        let Some(source) =
-            resolve_license_file(&config.breadbox.components.license, &config.project_root)?
-        else {
-            return Ok(());
-        };
-        let Some(name) = source.file_name() else {
-            bail!("components.license.license-file has no filename");
-        };
-
-        let destination = match format.name() {
-            "rpm" => root
-                .join("usr/share/licenses")
-                .join(&config.manifest.package_name)
-                .join(name),
-            "appimage" => root.join(name),
-            "deb" => root
-                .join("usr/share/doc")
-                .join(crate::formats::deb::package_name(
-                    &config.manifest.package_name,
-                )?)
-                .join("copyright"),
-            "pkg" => root
-                .join("usr/share/licenses")
-                .join(crate::formats::pkg::package_name(
-                    &config.manifest.package_name,
-                )?)
-                .join(name),
-            other if format.has_capability(crate::linux::LINUX_PACKAGE) => {
-                bail!("license component has no layout for format '{other}'")
-            }
-            _ => return Ok(()),
-        };
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("cannot create directory: {}", parent.display()))?;
-        }
-        fs::copy(&source, &destination)
-            .with_context(|| format!("cannot stage license file to {}", destination.display()))?;
-        staging::push_file(files, destination, FileRole::License);
-        Ok(())
-    }
+    fs::copy(&source, &destination)
+        .with_context(|| format!("cannot stage license file to {}", destination.display()))?;
+    staging::push_file(files, destination, FileRole::License);
+    Ok(())
 }
 
 fn resolve_license_file(config: &Config, root: &Path) -> Result<Option<PathBuf>> {

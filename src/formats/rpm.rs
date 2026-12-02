@@ -10,9 +10,9 @@ use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
 use crate::formats::util;
-use crate::formats::{Format, no_config_dependencies};
+use crate::formats::{Format, Host};
 use crate::linux::install::FileRole;
-use crate::linux::{self, install as linux_install, staging};
+use crate::linux::{install as linux_install, staging};
 use crate::pipeline::{self, BuildContext};
 
 const RPMBUILD: Dependency = Dependency::tool_with_message(
@@ -22,7 +22,7 @@ const RPMBUILD: Dependency = Dependency::tool_with_message(
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-struct Config {
+pub(crate) struct Config {
     extra_requires: Vec<String>,
 }
 
@@ -40,18 +40,21 @@ impl Config {
     }
 }
 
-pub(super) static FORMAT: Format = Format {
+pub(crate) const SPEC: Format = Format {
     name: "rpm",
     description: "Build an RPM package",
-    hosts: &["linux"],
-    capabilities: &[linux::LINUX_PACKAGE],
+    host: Host::Linux,
     install_targets: &[linux_install::TARGET],
-    validate_manifest,
-    validate_config,
-    build,
+    validate_manifest: Some(validate_rpm_manifest),
+    validate_config: Some(validate_config),
+    build: build_rpm,
     dependencies: &[RPMBUILD],
-    config_dependencies: no_config_dependencies,
+    config_dependencies: None,
 };
+
+fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
+    config.formats.rpm.validate()
+}
 
 fn package_name(name: &str) -> Result<String> {
     util::sanitize_package_name(
@@ -62,7 +65,7 @@ fn package_name(name: &str) -> Result<String> {
     )
 }
 
-fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
+fn validate_rpm_manifest(manifest: &CargoManifest) -> Result<()> {
     package_name(&manifest.package_name)?;
     util::validate_control_field(
         "[package].description",
@@ -90,16 +93,7 @@ fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
     )
 }
 
-fn validate_config(breadbox: &BreadboxConfig, _root: &Path) -> Result<()> {
-    let config = rpm_config(breadbox)?;
-    config.validate()
-}
-
-fn rpm_config(breadbox: &BreadboxConfig) -> Result<Config> {
-    Ok(breadbox.formats.section("rpm")?.unwrap_or_default())
-}
-
-fn build(context: &BuildContext) -> Result<PathBuf> {
+fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(config)?;
     let package_name = package_name(&config.manifest.package_name)?;
@@ -145,7 +139,7 @@ fn build(context: &BuildContext) -> Result<PathBuf> {
     {
         spec.push(format!("URL:        {homepage}"));
     }
-    for requires in rpm_config(&config.breadbox)?.extra_requires() {
+    for requires in config.breadbox.formats.rpm.extra_requires() {
         spec.push(format!("Requires:   {requires}"));
     }
     spec.extend([

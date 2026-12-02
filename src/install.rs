@@ -10,13 +10,13 @@ use crate::formats::Format;
 use crate::project::resolve_path;
 
 #[derive(Debug, Clone, Copy)]
-pub struct InstallTarget {
+pub(crate) struct InstallTarget {
     key: &'static str,
     validate_destination: fn(&str, &str) -> Result<()>,
 }
 
 impl InstallTarget {
-    pub const fn new(
+    pub(crate) const fn new(
         key: &'static str,
         validate_destination: fn(&str, &str) -> Result<()>,
     ) -> Self {
@@ -26,7 +26,7 @@ impl InstallTarget {
         }
     }
 
-    pub fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         self.key
     }
 
@@ -100,13 +100,13 @@ impl InstallConfig {
     fn validate_targets(&self, formats: &[Format]) -> Result<()> {
         let known = formats
             .iter()
-            .flat_map(|format| format.install_targets())
+            .flat_map(|format| format.install_targets)
             .map(|target| target.key())
             .collect::<BTreeSet<_>>();
         if self.linux.is_some()
             && !formats.iter().any(|format| {
                 format
-                    .install_targets()
+                    .install_targets
                     .contains(&crate::linux::install::TARGET)
             })
         {
@@ -180,7 +180,7 @@ pub(crate) fn resolve_format_filter(
         let format = Format::from_str(value).map_err(|error| {
             anyhow::anyhow!("install file '{id}' has unknown format '{value}': {error}")
         })?;
-        if !format.install_targets().contains(&target) {
+        if !format.install_targets.contains(&target) {
             bail!(
                 "install file '{id}' format '{value}' does not support [install.{}]",
                 target.key()
