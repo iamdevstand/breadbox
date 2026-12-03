@@ -95,7 +95,7 @@ fn validate_rpm_manifest(manifest: &CargoManifest) -> Result<()> {
 
 fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
-    let desktop = crate::linux::desktop::generate(config)?;
+    let desktop = crate::linux::desktop::generate(context)?;
     let package_name = package_name(&config.manifest.package_name)?;
     let (rpm_version, rpm_release) = rpm_version_release(&config.manifest.version);
 
@@ -106,7 +106,7 @@ fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
     }
     let source_dir = rpmbuild_dir.join("SOURCES").join(&package_name);
     fs::create_dir_all(&source_dir)?;
-    let staged = staging::stage(&source_dir, config, &desktop.contents, context.format)?;
+    let staged = staging::stage(&source_dir, context, &desktop.contents)?;
 
     let description = config.manifest.description.as_deref().unwrap_or("");
     let license_name = config.manifest.license.as_deref().unwrap_or("");

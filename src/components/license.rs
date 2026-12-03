@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use crate::build_config::BuildConfig;
-use crate::components::{Component, ComponentsConfig};
+use crate::components::{Component, ComponentsConfig, FormatSupport};
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
 use crate::linux::install::FileRole;
 use crate::linux::staging::{self, StagedInstallFile};
+use crate::pipeline::BuildContext;
 use crate::project::resolve_path;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -20,6 +20,7 @@ pub(crate) struct Config {
 
 pub(super) const SPEC: Component = Component {
     enabled,
+    format_support: FormatSupport::LinuxPackages,
     validate: Some(validate),
     prepare: None,
     stage_linux: Some(stage_linux),
@@ -30,20 +31,17 @@ fn enabled(components: &ComponentsConfig) -> bool {
     components.license.license_file.is_some()
 }
 
-fn validate(config: &BreadboxConfig, root: &Path, formats: &[Format]) -> Result<()> {
-    if !crate::formats::has_linux_package(formats) {
-        return Ok(());
-    }
+fn validate(config: &BreadboxConfig, root: &Path, _formats: &[Format]) -> Result<()> {
     let _ = resolve_license_file(&config.components.license, root)?;
     Ok(())
 }
 
 fn stage_linux(
-    config: &BuildConfig,
+    context: &BuildContext,
     root: &Path,
-    format: Format,
     files: &mut Vec<StagedInstallFile>,
 ) -> Result<()> {
+    let config = context.config;
     let Some(source) =
         resolve_license_file(&config.breadbox.components.license, &config.project_root)?
     else {
@@ -53,7 +51,7 @@ fn stage_linux(
         bail!("components.license.license-file has no filename");
     };
 
-    let destination = match format.name {
+    let destination = match context.format.name {
         "rpm" => root
             .join("usr/share/licenses")
             .join(&config.manifest.package_name)
@@ -71,10 +69,7 @@ fn stage_linux(
                 &config.manifest.package_name,
             )?)
             .join(name),
-        other if format.is_linux_package() => {
-            bail!("license component has no layout for format '{other}'")
-        }
-        _ => return Ok(()),
+        other => bail!("license component has no layout for format '{other}'"),
     };
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)

@@ -53,7 +53,7 @@ fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
 
 fn build_appimage(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
-    let desktop = crate::linux::desktop::generate(config)?;
+    let desktop = crate::linux::desktop::generate(context)?;
     let desktop_icon = desktop
         .icon
         .as_deref()
@@ -67,7 +67,7 @@ fn build_appimage(context: &BuildContext) -> Result<PathBuf> {
         .join(format!("{}.AppDir", config.manifest.package_name));
     fs::create_dir_all(&appdir)
         .with_context(|| format!("cannot create directory: {}", appdir.display()))?;
-    let staged = staging::stage(&appdir, config, &desktop.contents, context.format)?;
+    let staged = staging::stage(&appdir, context, &desktop.contents)?;
 
     let top_desktop = appdir.join(format!("{identifier}.desktop"));
     fs::copy(&staged.desktop, &top_desktop)

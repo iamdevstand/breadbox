@@ -1,9 +1,9 @@
 use anyhow::Result;
 use serde::Deserialize;
 
-use crate::build_config::BuildConfig;
-use crate::components::{Component, ComponentsConfig};
+use crate::components::{Component, ComponentsConfig, FormatSupport};
 use crate::linux::desktop::DesktopEntries;
+use crate::pipeline::BuildContext;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -13,6 +13,7 @@ pub(crate) struct Config {
 
 pub(super) const SPEC: Component = Component {
     enabled,
+    format_support: FormatSupport::LinuxPackages,
     validate: None,
     prepare: None,
     stage_linux: None,
@@ -23,8 +24,11 @@ fn enabled(components: &ComponentsConfig) -> bool {
     components.browser_registration.enabled
 }
 
-fn desktop_entries(config: &BuildConfig, entries: &mut DesktopEntries) -> Result<()> {
-    entries.set_scalar("Exec", format!("{} %u", config.manifest.binary_name))?;
+fn desktop_entries(context: &BuildContext, entries: &mut DesktopEntries) -> Result<()> {
+    entries.set_scalar(
+        "Exec",
+        format!("{} %u", context.config.manifest.binary_name),
+    )?;
     entries.extend_list(
         "MimeType",
         ["x-scheme-handler/http", "x-scheme-handler/https"],

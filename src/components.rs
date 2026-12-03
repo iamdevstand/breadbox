@@ -11,6 +11,7 @@ use crate::config::BreadboxConfig;
 use crate::formats::Format;
 use crate::linux::desktop::DesktopEntries;
 use crate::linux::staging::StagedInstallFile;
+use crate::pipeline::BuildContext;
 
 static COMPONENTS: &[Component] = &[browser_registration::SPEC, license::SPEC];
 
@@ -23,26 +24,60 @@ pub(crate) struct ComponentsConfig {
 
 type ValidateFn = fn(&BreadboxConfig, &Path, &[Format]) -> Result<()>;
 type PrepareFn = fn(&BuildConfig, &Path) -> Result<()>;
-type StageLinuxFn = fn(&BuildConfig, &Path, Format, &mut Vec<StagedInstallFile>) -> Result<()>;
-type DesktopEntriesFn = fn(&BuildConfig, &mut DesktopEntries) -> Result<()>;
+type StageLinuxFn = fn(&BuildContext, &Path, &mut Vec<StagedInstallFile>) -> Result<()>;
+type DesktopEntriesFn = fn(&BuildContext, &mut DesktopEntries) -> Result<()>;
+
+#[derive(Clone, Copy)]
+enum FormatSupport {
+    LinuxPackages,
+    #[allow(dead_code)]
+    Formats(&'static [Format]),
+}
+
+impl FormatSupport {
+    fn supports(self, format: Format) -> bool {
+        match self {
+            Self::LinuxPackages => format.is_linux_package(),
+            Self::Formats(formats) => formats.contains(&format),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Component {
     enabled: fn(&ComponentsConfig) -> bool,
+    format_support: FormatSupport,
     validate: Option<ValidateFn>,
     prepare: Option<PrepareFn>,
     stage_linux: Option<StageLinuxFn>,
     desktop_entries: Option<DesktopEntriesFn>,
 }
 
-fn enabled_components(components: &ComponentsConfig) -> impl Iterator<Item = &'static Component> {
+impl Component {
+    fn is_enabled(&self, components: &ComponentsConfig, formats: &[Format]) -> bool {
+        (self.enabled)(components) && self.supports_any(formats)
+    }
+
+    fn supports_any(&self, formats: &[Format]) -> bool {
+        formats.iter().any(|format| self.supports(*format))
+    }
+
+    fn supports(&self, format: Format) -> bool {
+        self.format_support.supports(format)
+    }
+}
+
+fn enabled_components<'a>(
+    components: &'a ComponentsConfig,
+    formats: &'a [Format],
+) -> impl Iterator<Item = &'static Component> + 'a {
     COMPONENTS
         .iter()
-        .filter(|component| (component.enabled)(components))
+        .filter(move |component| component.is_enabled(components, formats))
 }
 
 pub(crate) fn validate(config: &BreadboxConfig, root: &Path, formats: &[Format]) -> Result<()> {
-    for component in enabled_components(&config.components) {
+    for component in enabled_components(&config.components, formats) {
         if let Some(validate) = component.validate {
             validate(config, root, formats)?;
         }
@@ -51,7 +86,7 @@ pub(crate) fn validate(config: &BreadboxConfig, root: &Path, formats: &[Format])
 }
 
 pub(crate) fn prepare(config: &BuildConfig, temp: &Path) -> Result<()> {
-    for component in enabled_components(&config.breadbox.components) {
+    for component in enabled_components(&config.breadbox.components, &config.formats) {
         if let Some(prepare) = component.prepare {
             prepare(config, temp)?;
         }
@@ -60,23 +95,24 @@ pub(crate) fn prepare(config: &BuildConfig, temp: &Path) -> Result<()> {
 }
 
 pub(crate) fn stage_linux(
-    config: &BuildConfig,
+    context: &BuildContext,
     root: &Path,
-    format: Format,
     files: &mut Vec<StagedInstallFile>,
 ) -> Result<()> {
-    for component in enabled_components(&config.breadbox.components) {
+    let formats = std::slice::from_ref(&context.format);
+    for component in enabled_components(&context.config.breadbox.components, formats) {
         if let Some(stage_linux) = component.stage_linux {
-            stage_linux(config, root, format, files)?;
+            stage_linux(context, root, files)?;
         }
     }
     Ok(())
 }
 
-pub(crate) fn desktop_entries(config: &BuildConfig, entries: &mut DesktopEntries) -> Result<()> {
-    for component in enabled_components(&config.breadbox.components) {
+pub(crate) fn desktop_entries(context: &BuildContext, entries: &mut DesktopEntries) -> Result<()> {
+    let formats = std::slice::from_ref(&context.format);
+    for component in enabled_components(&context.config.breadbox.components, formats) {
         if let Some(desktop_entries) = component.desktop_entries {
-            desktop_entries(config, entries)?;
+            desktop_entries(context, entries)?;
         }
     }
     Ok(())

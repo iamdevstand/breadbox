@@ -3,9 +3,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::build_config::BuildConfig;
-use crate::formats::Format;
 use crate::linux::install::{self, FileRole, set_executable};
+use crate::pipeline::BuildContext;
 
 pub struct StagedInstallFile {
     pub destination: PathBuf,
@@ -18,12 +17,8 @@ pub struct StagedPaths {
     pub files: Vec<StagedInstallFile>,
 }
 
-pub fn stage(
-    root: &Path,
-    config: &BuildConfig,
-    desktop_contents: &str,
-    format: Format,
-) -> Result<StagedPaths> {
+pub fn stage(root: &Path, context: &BuildContext, desktop_contents: &str) -> Result<StagedPaths> {
+    let config = context.config;
     let identifier = config.breadbox.linux.identifier()?;
     let bin_dir = root.join("usr/bin");
     let applications = root.join("usr/share/applications");
@@ -55,7 +50,7 @@ pub fn stage(
         push_file(&mut files, destination, FileRole::Data);
     }
 
-    for file in config.resolved.linux_files_for(format) {
+    for file in config.resolved.linux_files_for(context.format) {
         let destination = root.join(
             file.destination
                 .strip_prefix("/")
@@ -66,7 +61,7 @@ pub fn stage(
         }
     }
 
-    crate::components::stage_linux(config, root, format, &mut files)?;
+    crate::components::stage_linux(context, root, &mut files)?;
 
     Ok(StagedPaths {
         binary,

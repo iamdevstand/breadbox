@@ -7,6 +7,7 @@ use crate::build_config::BuildConfig;
 use crate::components;
 use crate::config::BreadboxConfig;
 use crate::linux::config::DesktopConfig;
+use crate::pipeline::BuildContext;
 
 #[derive(Debug, Clone, Eq, PartialEq, Deserialize)]
 #[serde(untagged)]
@@ -119,9 +120,10 @@ impl DesktopEntries {
     }
 }
 
-pub fn generate(config: &BuildConfig) -> Result<DesktopFile> {
+pub fn generate(context: &BuildContext) -> Result<DesktopFile> {
+    let config = context.config;
     let mut entries = generated_entries(config)?;
-    components::desktop_entries(config, &mut entries)?;
+    components::desktop_entries(context, &mut entries)?;
     for (key, value) in &config.breadbox.linux.desktop.entries {
         entries.apply(key, value)?;
     }

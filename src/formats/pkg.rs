@@ -118,7 +118,7 @@ fn validate_pkg_manifest(manifest: &CargoManifest) -> Result<()> {
 
 fn build_pkg(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
-    let desktop = crate::linux::desktop::generate(config)?;
+    let desktop = crate::linux::desktop::generate(context)?;
     let name = package_name(&config.manifest.package_name)?;
     let version = pkg_version(&config.manifest.version)?;
     let arch = pkg_arch(config.arch);
@@ -135,7 +135,7 @@ fn build_pkg(context: &BuildContext) -> Result<PathBuf> {
     fs::create_dir_all(&artifact_dir)
         .with_context(|| format!("cannot create directory: {}", artifact_dir.display()))?;
 
-    let staged = staging::stage(&stage_dir, config, &desktop.contents, context.format)?;
+    let staged = staging::stage(&stage_dir, context, &desktop.contents)?;
     let pkgbuild = pkgbuild(config, &stage_dir, &staged, &name, &version, arch)?;
     let pkgbuild_path = work_dir.join("PKGBUILD");
     fs::write(&pkgbuild_path, pkgbuild)
