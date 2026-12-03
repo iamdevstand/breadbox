@@ -67,11 +67,20 @@ fn build_appimage(context: &BuildContext) -> Result<PathBuf> {
         .join(format!("{}.AppDir", config.manifest.package_name));
     fs::create_dir_all(&appdir)
         .with_context(|| format!("cannot create directory: {}", appdir.display()))?;
-    let staged = staging::stage(&appdir, context, &desktop.contents)?;
+    let mut staged = staging::stage_base(&appdir, context, &desktop.contents)?;
+
+    staging::stage_install_files(&appdir, context, &mut staged.files)?;
 
     let top_desktop = appdir.join(format!("{identifier}.desktop"));
-    fs::copy(&staged.desktop, &top_desktop)
-        .with_context(|| format!("cannot stage desktop file to {}", top_desktop.display()))?;
+    if !top_desktop.exists() {
+        fs::copy(&staged.desktop, &top_desktop)
+            .with_context(|| format!("cannot stage desktop file to {}", top_desktop.display()))?;
+        staging::push_file(
+            &mut staged.files,
+            top_desktop.clone(),
+            install::FileRole::Data,
+        );
+    }
 
     let icons = config.breadbox.linux.resolved_icons(&config.project_root)?;
     let preferred =
@@ -86,13 +95,21 @@ fn build_appimage(context: &BuildContext) -> Result<PathBuf> {
         "usr/share/icons/hicolor/{}/apps/{icon_filename}",
         preferred.size
     ));
-    if hicolor_icon != staged_icon {
+    if hicolor_icon != staged_icon && !hicolor_icon.exists() {
         fs::copy(&staged_icon, &hicolor_icon)
             .with_context(|| format!("cannot stage icon to {}", hicolor_icon.display()))?;
+        staging::push_file(
+            &mut staged.files,
+            hicolor_icon.clone(),
+            install::FileRole::Data,
+        );
     }
     let top_icon = appdir.join(&icon_filename);
-    fs::copy(&hicolor_icon, &top_icon)
-        .with_context(|| format!("cannot stage icon to {}", top_icon.display()))?;
+    if !top_icon.exists() {
+        fs::copy(&hicolor_icon, &top_icon)
+            .with_context(|| format!("cannot stage icon to {}", top_icon.display()))?;
+        staging::push_file(&mut staged.files, top_icon, install::FileRole::Data);
+    }
 
     let linuxdeploy = ensure_linuxdeploy(context, arch)?;
 

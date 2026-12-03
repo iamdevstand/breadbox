@@ -18,6 +18,16 @@ pub struct StagedPaths {
 }
 
 pub fn stage(root: &Path, context: &BuildContext, desktop_contents: &str) -> Result<StagedPaths> {
+    let mut staged = stage_base(root, context, desktop_contents)?;
+    stage_install_files(root, context, &mut staged.files)?;
+    Ok(staged)
+}
+
+pub(crate) fn stage_base(
+    root: &Path,
+    context: &BuildContext,
+    desktop_contents: &str,
+) -> Result<StagedPaths> {
     let config = context.config;
     let identifier = config.breadbox.linux.identifier()?;
     let bin_dir = root.join("usr/bin");
@@ -50,17 +60,6 @@ pub fn stage(root: &Path, context: &BuildContext, desktop_contents: &str) -> Res
         push_file(&mut files, destination, FileRole::Data);
     }
 
-    for file in config.resolved.linux_files_for(context.format) {
-        let destination = root.join(
-            file.destination
-                .strip_prefix("/")
-                .unwrap_or(&file.destination),
-        );
-        for path in install::copy_install_file(&destination, file)? {
-            push_file(&mut files, path, file.role);
-        }
-    }
-
     crate::components::stage_linux(context, root, &mut files)?;
 
     Ok(StagedPaths {
@@ -68,6 +67,24 @@ pub fn stage(root: &Path, context: &BuildContext, desktop_contents: &str) -> Res
         desktop,
         files,
     })
+}
+
+pub(crate) fn stage_install_files(
+    root: &Path,
+    context: &BuildContext,
+    files: &mut Vec<StagedInstallFile>,
+) -> Result<()> {
+    for file in context.config.resolved.linux_files_for(context.format) {
+        let destination = root.join(
+            file.destination
+                .strip_prefix("/")
+                .unwrap_or(&file.destination),
+        );
+        for path in install::copy_install_file(&destination, file)? {
+            push_file(files, path, file.role);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn push_file(files: &mut Vec<StagedInstallFile>, destination: PathBuf, role: FileRole) {

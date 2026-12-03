@@ -7,8 +7,9 @@ use serde::Deserialize;
 
 use crate::formats::Format;
 use crate::install::{
-    InstallTarget, copy_dir_recursive, detect_recursive, resolve_destination,
-    resolve_format_filter, resolve_source, validate_source,
+    InstallTarget, copy_dir_recursive, detect_recursive, ensure_can_overwrite,
+    preflight_dir_recursive, resolve_destination, resolve_format_filter, resolve_source,
+    validate_source,
 };
 
 pub(crate) static TARGET: InstallTarget = InstallTarget::new("linux", validate_destination);
@@ -39,6 +40,8 @@ pub struct InstallFile {
     #[serde(default)]
     pub recursive: bool,
     #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
     pub role: FileRole,
     pub mode: Option<String>,
     #[serde(default)]
@@ -51,6 +54,7 @@ pub struct ResolvedInstallFile {
     pub source: PathBuf,
     pub destination: PathBuf,
     pub recursive: bool,
+    pub force: bool,
     pub role: FileRole,
     pub mode: Option<u32>,
     pub formats: Option<Vec<Format>>,
@@ -116,6 +120,7 @@ pub fn resolve_files(
             source,
             destination,
             recursive,
+            force: file.force,
             role: file.role,
             mode: validated.mode,
             formats: validated.formats,
@@ -126,12 +131,20 @@ pub fn resolve_files(
 
 pub fn copy_install_file(destination: &Path, file: &ResolvedInstallFile) -> Result<Vec<PathBuf>> {
     let copied = if file.recursive {
+        preflight_dir_recursive(
+            &file.source,
+            destination,
+            &file.destination,
+            &file.id,
+            file.force,
+        )?;
         copy_dir_recursive(&file.source, destination)?
     } else {
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("cannot create directory: {}", parent.display()))?;
         }
+        ensure_can_overwrite(destination, &file.destination, &file.id, file.force)?;
         fs::copy(&file.source, destination).with_context(|| {
             format!(
                 "cannot copy install file '{}' to {}",

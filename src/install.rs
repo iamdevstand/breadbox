@@ -196,6 +196,57 @@ pub(crate) fn resolve_format_filter(
     Ok(Some(resolved))
 }
 
+pub(crate) fn ensure_can_overwrite(
+    destination: &Path,
+    display_destination: &Path,
+    id: &str,
+    force: bool,
+) -> Result<()> {
+    if destination.is_dir() {
+        bail!(
+            "install file '{id}' cannot replace an existing directory with a file: {}",
+            display_destination.display()
+        );
+    }
+    if !force && destination.exists() {
+        bail!(
+            "install file '{id}' would overwrite an already staged file: {}. Set force = true to overwrite",
+            display_destination.display()
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn preflight_dir_recursive(
+    source: &Path,
+    destination: &Path,
+    display_destination: &Path,
+    id: &str,
+    force: bool,
+) -> Result<()> {
+    if destination.is_file() {
+        bail!(
+            "install file '{id}' cannot replace an existing file with a directory: {}",
+            display_destination.display()
+        );
+    }
+    for entry in
+        fs::read_dir(source).with_context(|| format!("cannot read {}", source.display()))?
+    {
+        let entry = entry?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        let display_target = display_destination.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            preflight_dir_recursive(&path, &target, &display_target, id, force)?;
+        } else if file_type.is_file() {
+            ensure_can_overwrite(&target, &display_target, id, force)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<Vec<PathBuf>> {
     fs::create_dir_all(destination)
         .with_context(|| format!("cannot create directory: {}", destination.display()))?;
