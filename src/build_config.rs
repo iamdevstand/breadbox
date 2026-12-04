@@ -42,7 +42,7 @@ impl BuildConfig {
         test_mode: Option<TestMode>,
     ) -> Result<Self> {
         let resolved_paths = ResolvedPaths::resolve(paths)?;
-        let formats = crate::formats::resolve_selected(formats)?;
+        let formats = formats.to_vec();
 
         dependencies::require(&resolved_paths.project_root, &[dependencies::CARGO])?;
         let snapshot =

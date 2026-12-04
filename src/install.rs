@@ -177,9 +177,8 @@ pub(crate) fn resolve_format_filter(
         if value.is_empty() {
             bail!("install file '{id}' has an empty format entry");
         }
-        let format = Format::from_str(value).map_err(|error| {
-            anyhow::anyhow!("install file '{id}' has unknown format '{value}': {error}")
-        })?;
+        let format = Format::from_str(value)
+            .map_err(|_| anyhow::anyhow!("install file '{id}' has unknown format '{value}'"))?;
         if !format.install_targets.contains(&target) {
             bail!(
                 "install file '{id}' format '{value}' does not support [install.{}]",

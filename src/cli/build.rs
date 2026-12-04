@@ -1,9 +1,7 @@
-use std::path::PathBuf;
-
 use anyhow::Result;
-use clap::{Args as ClapArgs, ValueHint};
+use clap::Args as ClapArgs;
 
-use super::{FormatArgs, PathArgs};
+use super::{FormatArgs, OutputArgs, PathArgs};
 use crate::output::ConfigSummaryMode;
 use crate::test_gate::TestMode;
 use crate::{build_config::BuildConfig, cancel, pipeline};
@@ -11,24 +9,13 @@ use crate::{build_config::BuildConfig, cancel, pipeline};
 #[derive(ClapArgs, Debug, Clone)]
 pub struct BuildArgs {
     #[command(flatten)]
+    pub paths: PathArgs,
+
+    #[command(flatten)]
     pub selection: FormatArgs,
 
-    #[arg(
-        long = "out-dir",
-        value_name = "PATH",
-        value_hint = ValueHint::DirPath,
-        help = "Output directory (default: dist in the project root)"
-    )]
-    pub out_dir: Option<PathBuf>,
-
-    #[arg(
-        long = "profile",
-        value_name = "NAME",
-        default_value = "release",
-        value_parser = clap::builder::NonEmptyStringValueParser::new(),
-        help = "Cargo profile used for the application binary"
-    )]
-    pub profile: String,
+    #[command(flatten)]
+    pub output: OutputArgs,
 
     #[arg(
         long = "no-locked",
@@ -59,12 +46,13 @@ impl BuildArgs {
         !self.no_locked
     }
 
-    pub(super) fn run(&self, paths: &PathArgs) -> Result<()> {
+    pub(super) fn run(&self) -> Result<()> {
+        let formats = self.selection.resolve()?;
         let config = BuildConfig::resolve(
-            paths,
-            &self.selection.formats,
-            self.out_dir.as_deref(),
-            self.profile.clone(),
+            &self.paths,
+            &formats,
+            self.output.out_dir.as_deref(),
+            self.output.profile.clone(),
             self.locked(),
             self.keep_temp,
             self.tests,

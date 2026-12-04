@@ -22,8 +22,8 @@ pub(crate) struct ConfigPaths {
 
 impl ConfigPaths {
     pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
-        let project_root = resolve_project_root(paths)?;
-        let config_path = resolve_config_path(&project_root, paths)?;
+        let project_root = resolve_project_root(paths.project_root())?;
+        let config_path = resolve_config_path(&project_root, paths.config_path())?;
         Ok(Self {
             project_root,
             config_path,
@@ -31,10 +31,9 @@ impl ConfigPaths {
     }
 }
 
-pub(crate) fn resolve_project_root(paths: &PathArgs) -> Result<PathBuf> {
-    let root = paths
-        .project_root
-        .clone()
+pub(crate) fn resolve_project_root(project_root: Option<&Path>) -> Result<PathBuf> {
+    let root = project_root
+        .map(Path::to_path_buf)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
     canonicalize_path(&root)
         .with_context(|| format!("cannot resolve project root: {}", root.display()))
@@ -49,8 +48,8 @@ pub(crate) fn resolve_path(root: &Path, path: impl AsRef<Path>) -> PathBuf {
     }
 }
 
-fn resolve_config_path(project_root: &Path, paths: &PathArgs) -> Result<Option<PathBuf>> {
-    match paths.config_path.as_deref() {
+fn resolve_config_path(project_root: &Path, config_path: Option<&Path>) -> Result<Option<PathBuf>> {
+    match config_path {
         Some(path) => Ok(Some(
             canonicalize_path(&resolve_path(project_root, path))
                 .with_context(|| format!("cannot resolve breadbox config: {}", path.display()))?,
@@ -102,18 +101,15 @@ fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
 
 impl ResolvedPaths {
     pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
-        let project_root = resolve_project_root(paths)?;
+        let project_root = resolve_project_root(paths.project_root())?;
 
         let manifest_path = canonicalize_path(&resolve_path(
             &project_root,
-            paths
-                .manifest_path
-                .as_deref()
-                .unwrap_or(Path::new("Cargo.toml")),
+            paths.manifest_path().unwrap_or(Path::new("Cargo.toml")),
         ))
         .with_context(|| "cannot resolve Cargo manifest")?;
 
-        let config_path = resolve_config_path(&project_root, paths)?;
+        let config_path = resolve_config_path(&project_root, paths.config_path())?;
 
         Ok(Self {
             project_root,

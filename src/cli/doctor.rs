@@ -5,7 +5,7 @@ use super::{FormatArgs, PathArgs};
 use crate::{
     config::BreadboxConfig,
     dependencies,
-    formats::{self, required_dependencies},
+    formats::required_dependencies,
     output,
     project::{ConfigPaths, ProjectSnapshot},
 };
@@ -13,14 +13,18 @@ use crate::{
 #[derive(ClapArgs, Debug)]
 pub struct DoctorArgs {
     #[command(flatten)]
+    pub paths: PathArgs,
+
+    #[command(flatten)]
     pub selection: FormatArgs,
 }
 
 impl DoctorArgs {
-    pub(super) fn run(&self, paths: &PathArgs) -> Result<()> {
+    pub(super) fn run(&self) -> Result<()> {
+        let paths = &self.paths;
         let config_paths = ConfigPaths::resolve(paths)?;
         let project_root = &config_paths.project_root;
-        let selected_formats = formats::resolve_selected(&self.selection.formats)?;
+        let selected_formats = self.selection.resolve()?;
 
         let config = if config_paths.config_path.is_some() {
             if !dependencies::CARGO.is_available(project_root) {

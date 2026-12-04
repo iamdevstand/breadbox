@@ -4,33 +4,34 @@ use anyhow::Result;
 use clap::Args as ClapArgs;
 
 use crate::{
-    cli::PathArgs,
+    cli::{OutputArgs, PathArgs},
     dependencies, output,
     project::{ProjectSnapshot, resolve_project_root},
 };
 
 #[derive(ClapArgs, Debug)]
 pub struct InfoArgs {
-    #[arg(
-        long = "profile",
-        value_name = "NAME",
-        default_value = "release",
-        value_parser = clap::builder::NonEmptyStringValueParser::new(),
-        help = "Cargo profile used for the binary path"
-    )]
-    pub profile: String,
+    #[command(flatten)]
+    pub paths: PathArgs,
+
+    #[command(flatten)]
+    pub output: OutputArgs,
 }
 
 impl InfoArgs {
-    pub(super) fn run(&self, paths: &PathArgs) -> Result<()> {
-        run(paths, &self.profile)
+    pub(super) fn run(&self) -> Result<()> {
+        run(
+            &self.paths,
+            &self.output.profile,
+            self.output.out_dir.as_deref(),
+        )
     }
 }
 
-fn run(paths: &PathArgs, profile: &str) -> Result<()> {
-    let project_root = resolve_project_root(paths)?;
+fn run(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<()> {
+    let project_root = resolve_project_root(paths.project_root())?;
     dependencies::require(&project_root, &[dependencies::CARGO])?;
-    let snapshot = ProjectSnapshot::resolve(paths, profile, None)?;
+    let snapshot = ProjectSnapshot::resolve(paths, profile, out_dir)?;
     let config = snapshot.breadbox_config()?;
 
     output::info_header();
