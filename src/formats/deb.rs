@@ -51,7 +51,12 @@ impl Config {
             "formats.deb.extra-depends",
             util::DependencyClausePolicy::NewlinesOnly,
         )?;
-        util::validate_control_field("formats.deb.section", self.section.as_deref(), false, "deb")?;
+        util::validate_metadata_field(
+            "formats.deb.section",
+            self.section.as_deref(),
+            false,
+            SPEC.name,
+        )?;
         if let Some(section) = self.section() {
             validate_section(section)?;
         }
@@ -83,11 +88,16 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
-    util::validate_control_field("description-short", config.description_short(), true, "deb")?;
+    util::validate_metadata_field(
+        "description-short",
+        config.description_short(),
+        true,
+        SPEC.name,
+    )?;
     if config.description_long().is_none() {
         bail!("description-long is required for deb builds");
     }
-    util::validate_control_field("publisher", config.publisher(), true, "deb")?;
+    util::validate_metadata_field("publisher", config.publisher(), true, SPEC.name)?;
     config.formats.deb.validate()
 }
 

@@ -53,12 +53,17 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
-    util::validate_control_field("description-short", config.description_short(), true, "rpm")?;
+    util::validate_metadata_field(
+        "description-short",
+        config.description_short(),
+        true,
+        SPEC.name,
+    )?;
     if config.description_long().is_none() {
         bail!("description-long is required for rpm builds");
     }
-    util::validate_control_field("license-name", config.license_name(), true, "rpm")?;
-    util::validate_control_field("publisher", config.publisher(), false, "rpm")?;
+    util::validate_metadata_field("license-name", config.license_name(), true, SPEC.name)?;
+    util::validate_metadata_field("publisher", config.publisher(), false, SPEC.name)?;
     config.formats.rpm.validate()
 }
 

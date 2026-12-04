@@ -40,7 +40,7 @@ pub(super) fn validate_dependency_clauses(
     Ok(())
 }
 
-pub(super) fn validate_control_field(
+pub(super) fn validate_metadata_field(
     field_name: &str,
     field_value: Option<&str>,
     required: bool,

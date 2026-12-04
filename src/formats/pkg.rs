@@ -71,9 +71,14 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
-    util::validate_control_field("description-short", config.description_short(), true, "pkg")?;
-    util::validate_control_field("license-name", config.license_name(), true, "pkg")?;
-    util::validate_control_field("publisher", config.publisher(), true, "pkg")?;
+    util::validate_metadata_field(
+        "description-short",
+        config.description_short(),
+        true,
+        SPEC.name,
+    )?;
+    util::validate_metadata_field("license-name", config.license_name(), true, SPEC.name)?;
+    util::validate_metadata_field("publisher", config.publisher(), true, SPEC.name)?;
     config.formats.pkg.validate()
 }
 
