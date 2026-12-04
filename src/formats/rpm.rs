@@ -54,6 +54,9 @@ pub(crate) const SPEC: Format = Format {
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
     util::validate_control_field("description-short", config.description_short(), true, "rpm")?;
+    if config.description_long().is_none() {
+        bail!("description-long is required for rpm builds");
+    }
     util::validate_control_field("license-name", config.license_name(), true, "rpm")?;
     util::validate_control_field("publisher", config.publisher(), false, "rpm")?;
     config.formats.rpm.validate()
@@ -96,7 +99,10 @@ fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
         .breadbox
         .license_name()
         .context("license-name is required for rpm builds")?;
-    let long_description = config.breadbox.linux.description_long()?;
+    let long_description = config
+        .breadbox
+        .description_long()
+        .context("description-long is required for rpm builds")?;
 
     let mut spec = vec![
         format!("Name:       {package_name}"),

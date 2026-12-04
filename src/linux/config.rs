@@ -12,8 +12,6 @@ use crate::project::resolve_path;
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LinuxConfig {
     pub identifier: Option<String>,
-    pub description_long: Option<String>,
-    pub categories: Option<String>,
     #[serde(default)]
     pub icons: BTreeMap<String, String>,
     #[serde(default)]
@@ -39,8 +37,6 @@ pub struct ResolvedIcon {
 pub fn validate(config: &BreadboxConfig, root: &Path) -> Result<()> {
     desktop::validate_config(&config.linux.desktop)?;
     config.linux.identifier()?;
-    config.linux.categories()?;
-    config.linux.description_long()?;
     config.linux.resolved_icons(root)?;
     Ok(())
 }
@@ -57,14 +53,6 @@ impl LinuxConfig {
             bail!("linux.identifier must be a single safe filename component");
         }
         Ok(identifier)
-    }
-
-    pub fn description_long(&self) -> Result<&str> {
-        require_value(self.description_long.as_deref(), "linux.description-long")
-    }
-
-    pub fn categories(&self) -> Result<&str> {
-        require_value(self.categories.as_deref(), "linux.categories")
     }
 
     pub fn resolved_icons(&self, root: &Path) -> Result<Vec<ResolvedIcon>> {

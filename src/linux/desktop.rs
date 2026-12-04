@@ -159,10 +159,6 @@ fn generated_entries(config: &BuildConfig) -> Result<DesktopEntries> {
     )?;
     entries.set_scalar("Exec", &config.manifest.binary_name)?;
     entries.set_scalar("Type", "Application")?;
-    entries.extend_list(
-        "Categories",
-        parse_list_value(config.breadbox.linux.categories()?)?,
-    )?;
     if let Some(comment) = config.breadbox.description_short() {
         entries.set_scalar("Comment", comment)?;
     }
@@ -171,19 +167,6 @@ fn generated_entries(config: &BuildConfig) -> Result<DesktopEntries> {
     }
     entries.set_scalar("StartupWMClass", &config.manifest.binary_name)?;
     Ok(entries)
-}
-
-fn parse_list_value(value: &str) -> Result<Vec<String>> {
-    let values = value
-        .split(';')
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-    if values.is_empty() {
-        bail!("desktop list value cannot be empty");
-    }
-    Ok(values)
 }
 
 fn validate_final(entries: &DesktopEntries) -> Result<()> {

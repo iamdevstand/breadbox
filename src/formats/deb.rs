@@ -84,6 +84,9 @@ pub(crate) const SPEC: Format = Format {
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
     util::validate_control_field("description-short", config.description_short(), true, "deb")?;
+    if config.description_long().is_none() {
+        bail!("description-long is required for deb builds");
+    }
     util::validate_control_field("publisher", config.publisher(), true, "deb")?;
     config.formats.deb.validate()
 }
@@ -201,7 +204,11 @@ fn control_contents(
         lines.push(format!("Homepage: {homepage}"));
     }
     lines.push(format!("Description: {description}"));
-    for line in config.breadbox.linux.description_long()?.lines() {
+    let description_long = config
+        .breadbox
+        .description_long()
+        .context("description-long is required for deb builds")?;
+    for line in description_long.lines() {
         if line.is_empty() {
             lines.push(" .".to_string());
         } else {

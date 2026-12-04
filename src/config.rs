@@ -20,6 +20,7 @@ use crate::test_gate::TestConfig;
 pub struct BreadboxConfig {
     pub app_name: Option<String>,
     pub description_short: Option<String>,
+    pub description_long: Option<String>,
     pub homepage: Option<String>,
     pub license_name: Option<String>,
     pub publisher: Option<String>,
@@ -48,6 +49,10 @@ impl BreadboxConfig {
 
     pub fn description_short(&self) -> Option<&str> {
         trimmed(self.description_short.as_deref())
+    }
+
+    pub fn description_long(&self) -> Option<&str> {
+        value(self.description_long.as_deref())
     }
 
     pub fn homepage(&self) -> Option<&str> {
