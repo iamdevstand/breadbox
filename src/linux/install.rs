@@ -18,7 +18,7 @@ pub(crate) static TARGET: InstallTarget = InstallTarget::new("linux", validate_d
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct InstallFiles {
     #[serde(default)]
-    pub files: BTreeMap<String, InstallFile>,
+    files: BTreeMap<String, InstallFile>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -34,18 +34,18 @@ pub enum FileRole {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct InstallFile {
-    pub source: String,
-    pub destination: String,
+struct InstallFile {
+    source: String,
+    destination: String,
     #[serde(default)]
-    pub recursive: bool,
+    recursive: bool,
     #[serde(default)]
-    pub force: bool,
+    force: bool,
     #[serde(default)]
-    pub role: FileRole,
-    pub mode: Option<String>,
+    role: FileRole,
+    mode: Option<String>,
     #[serde(default)]
-    pub formats: Option<Vec<String>>,
+    formats: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]

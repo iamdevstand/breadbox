@@ -11,7 +11,7 @@ use crate::project::resolve_path;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LinuxConfig {
-    pub identifier: Option<String>,
+    identifier: Option<String>,
     #[serde(default)]
     pub icons: BTreeMap<String, String>,
     #[serde(default)]

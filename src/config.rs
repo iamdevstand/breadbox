@@ -18,12 +18,12 @@ use crate::test_gate::TestConfig;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct BreadboxConfig {
-    pub app_name: Option<String>,
-    pub description_short: Option<String>,
-    pub description_long: Option<String>,
-    pub homepage: Option<String>,
-    pub license_name: Option<String>,
-    pub publisher: Option<String>,
+    app_name: Option<String>,
+    description_short: Option<String>,
+    description_long: Option<String>,
+    homepage: Option<String>,
+    license_name: Option<String>,
+    publisher: Option<String>,
     pub components: ComponentsConfig,
     pub linux: LinuxConfig,
     pub install: InstallConfig,
