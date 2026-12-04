@@ -79,7 +79,11 @@ fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
     )?;
     util::validate_metadata_field("license-name", config.license_name(), true, SPEC.name)?;
     util::validate_metadata_field("publisher", config.publisher(), true, SPEC.name)?;
-    config.formats.pkg.validate()
+    config.formats.pkg.validate()?;
+    if config.formats.pkg.namcap && config.homepage().is_none() {
+        bail!("homepage is required for pkg builds when namcap is enabled");
+    }
+    Ok(())
 }
 
 fn config_dependencies(formats: &FormatsConfig) -> &'static [Dependency] {
@@ -237,9 +241,6 @@ fn pkgbuild(
         .context("license-name is required for pkg builds")?;
     let format_config = &config.breadbox.formats.pkg;
     let homepage = config.breadbox.homepage();
-    if format_config.namcap && homepage.is_none() {
-        bail!("homepage is required for pkg builds when namcap is enabled");
-    }
 
     let mut lines = vec![
         format!("pkgname={}", shell_quote(name)),
