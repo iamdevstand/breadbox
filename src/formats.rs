@@ -35,6 +35,7 @@ pub(crate) struct FormatsConfig {
 pub(crate) enum Host {
     Any,
     Linux,
+    Windows,
 }
 
 type ValidateManifestFn = fn(&CargoManifest) -> Result<()>;
@@ -60,6 +61,7 @@ impl Format {
         match self.host {
             Host::Any => true,
             Host::Linux => std::env::consts::OS == "linux",
+            Host::Windows => std::env::consts::OS == "windows",
         }
     }
 
@@ -67,6 +69,7 @@ impl Format {
         match self.host {
             Host::Any => "any",
             Host::Linux => "linux",
+            Host::Windows => "windows",
         }
     }
 
@@ -185,11 +188,18 @@ pub(crate) fn validate_config(
     if has_linux_package(formats) {
         crate::linux::config::validate(config, root)?;
     }
+    if has_windows_package(formats) {
+        crate::windows::config::validate(config, root)?;
+    }
     Ok(())
 }
 
 pub(crate) fn has_linux_package(formats: &[Format]) -> bool {
     formats.iter().any(|format| format.is_linux_package())
+}
+
+pub(crate) fn has_windows_package(formats: &[Format]) -> bool {
+    formats.iter().any(|format| format.host == Host::Windows)
 }
 
 pub(crate) fn host_supported_formats() -> Vec<Format> {
