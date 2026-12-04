@@ -6,7 +6,6 @@ use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
 use crate::cli::PathArgs;
 use crate::config::BreadboxConfig;
-use crate::dependencies;
 use crate::formats::Format;
 use crate::install::ResolvedInstall;
 use crate::output;
@@ -44,9 +43,7 @@ impl BuildConfig {
         let resolved_paths = ResolvedPaths::resolve(paths)?;
         let formats = formats.to_vec();
 
-        dependencies::require(&resolved_paths.project_root, &[dependencies::CARGO])?;
-        let snapshot =
-            ProjectSnapshot::resolve_with_paths(resolved_paths.clone(), &profile, out_dir)?;
+        let snapshot = ProjectSnapshot::load_with_paths(resolved_paths.clone(), &profile, out_dir)?;
         crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let breadbox = snapshot.breadbox_config()?;
         let test_mode = test_mode.unwrap_or(breadbox.tests.mode);

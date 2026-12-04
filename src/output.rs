@@ -243,8 +243,16 @@ pub(crate) fn info_header() {
     anstream::println!("\n{HEADER}breadbox project info{HEADER:#}");
 }
 
+pub(crate) fn section(title: &str) {
+    anstream::println!("\n{MUTED}{title}{MUTED:#}");
+}
+
 pub(crate) fn field(label: &str, value: impl Display) {
-    anstream::println!("  {MUTED}{label:<9}{MUTED:#}  {value}");
+    field_width(label, value, 9);
+}
+
+pub(crate) fn field_width(label: &str, value: impl Display, width: usize) {
+    anstream::println!("  {MUTED}{label:<width$}{MUTED:#}  {value}", width = width);
 }
 
 pub(crate) fn error_field(label: &str, value: impl Display) {

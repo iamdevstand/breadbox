@@ -5,9 +5,11 @@ use clap::Args as ClapArgs;
 
 use crate::{
     cli::{OutputArgs, PathArgs},
-    dependencies, output,
-    project::{ProjectSnapshot, resolve_project_root},
+    output,
+    project::ProjectSnapshot,
 };
+
+const INFO_LABEL_WIDTH: usize = 17;
 
 #[derive(ClapArgs, Debug)]
 pub struct InfoArgs {
@@ -29,47 +31,57 @@ impl InfoArgs {
 }
 
 fn run(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<()> {
-    let project_root = resolve_project_root(paths.project_root())?;
-    dependencies::require(&project_root, &[dependencies::CARGO])?;
-    let snapshot = ProjectSnapshot::resolve(paths, profile, out_dir)?;
+    let snapshot = ProjectSnapshot::load(paths, profile, out_dir)?;
     let config = snapshot.breadbox_config()?;
 
     output::info_header();
-    output::field("app", config.app_name(&snapshot.manifest.package_name));
-    output::field("package", &snapshot.manifest.package_name);
-    output::field("version", &snapshot.manifest.version);
-    output::field("bin", &snapshot.manifest.binary_name);
-    output::field("source", snapshot.manifest.binary_source.display());
-    output::field(
-        "run",
+
+    output::section("App");
+    let app_name = config.app_name(&snapshot.manifest.package_name);
+    info_field("name", app_name);
+    if app_name != snapshot.manifest.package_name {
+        info_field("package", &snapshot.manifest.package_name);
+    }
+    info_field("version", &snapshot.manifest.version);
+
+    output::section("Binary");
+    info_field("binary", &snapshot.manifest.binary_name);
+    info_field("source", snapshot.manifest.binary_source.display());
+    info_field(
+        "default run",
         display_option(snapshot.manifest.default_run.as_deref()),
     );
-    output::field(
-        "features",
+    info_field(
+        "default features",
         display_list(&snapshot.manifest.default_features),
     );
-    output::field(
-        "requires",
+    info_field(
+        "required features",
         display_list(&snapshot.manifest.binary_required_features),
     );
-    output::field("arch", snapshot.arch.as_str());
-    output::field("profile", profile);
-    output::field(
-        "formats",
-        format!("host-supported: {}", display_host_formats()),
-    );
-    output::field("root", snapshot.paths.project_root.display());
-    output::field("manifest", snapshot.paths.manifest_path.display());
-    output::field(
+
+    output::section("Host");
+    info_field("formats", display_list(&host_format_names()));
+
+    output::section("Build");
+    info_field("profile", &snapshot.profile);
+    info_field("tests", config.tests.mode);
+    info_field("output dir", snapshot.out_dir.display());
+    info_field("binary path", snapshot.binary_path().display());
+
+    output::section("Paths");
+    info_field("project root", snapshot.paths.project_root.display());
+    info_field("manifest", snapshot.paths.manifest_path.display());
+    info_field(
         "config",
         display_path(snapshot.paths.config_path.as_deref()),
     );
-    output::field("workspace", snapshot.manifest.workspace_root.display());
-    output::field("out", snapshot.out_dir.display());
-    output::field("target", snapshot.manifest.target_directory.display());
-    output::field("exe", snapshot.binary_path().display());
 
     Ok(())
+}
+
+fn info_field(label: &str, value: impl std::fmt::Display) {
+    output::field_width(label, value, INFO_LABEL_WIDTH);
 }
 
 fn display_path(path: Option<&Path>) -> String {
@@ -78,7 +90,10 @@ fn display_path(path: Option<&Path>) -> String {
 }
 
 fn display_option(value: Option<&str>) -> String {
-    value.unwrap_or("<none>").to_string()
+    value
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("<none>")
+        .to_string()
 }
 
 fn display_list<T: AsRef<str>>(values: &[T]) -> String {
@@ -93,11 +108,11 @@ fn display_list<T: AsRef<str>>(values: &[T]) -> String {
     }
 }
 
-fn display_host_formats() -> String {
+fn host_format_names() -> Vec<String> {
     let mut names = crate::formats::host_supported_formats()
         .iter()
-        .map(|format| format.name)
+        .map(|format| format.name.to_string())
         .collect::<Vec<_>>();
     names.sort_unstable();
-    display_list(&names)
+    names
 }

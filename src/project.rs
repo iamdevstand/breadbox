@@ -6,6 +6,7 @@ use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
 use crate::cli::PathArgs;
 use crate::config::BreadboxConfig;
+use crate::dependencies;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedPaths {
@@ -130,6 +131,20 @@ pub(crate) struct ProjectSnapshot {
 }
 
 impl ProjectSnapshot {
+    pub(crate) fn load(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<Self> {
+        let paths = ResolvedPaths::resolve(paths)?;
+        Self::load_with_paths(paths, profile, out_dir)
+    }
+
+    pub(crate) fn load_with_paths(
+        paths: ResolvedPaths,
+        profile: &str,
+        out_dir: Option<&Path>,
+    ) -> Result<Self> {
+        dependencies::require(&paths.project_root, &[dependencies::CARGO])?;
+        Self::resolve_with_paths(paths, profile, out_dir)
+    }
+
     pub(crate) fn resolve(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<Self> {
         let paths = ResolvedPaths::resolve(paths)?;
         Self::resolve_with_paths(paths, profile, out_dir)
