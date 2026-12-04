@@ -3,7 +3,7 @@ mod interpolation;
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde::Deserialize;
 
 pub(crate) use document::ConfigDocument;
@@ -19,6 +19,10 @@ use crate::test_gate::TestConfig;
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct BreadboxConfig {
     pub app_name: Option<String>,
+    pub description_short: Option<String>,
+    pub homepage: Option<String>,
+    pub license_name: Option<String>,
+    pub publisher: Option<String>,
     pub components: ComponentsConfig,
     pub linux: LinuxConfig,
     pub install: InstallConfig,
@@ -42,7 +46,27 @@ impl BreadboxConfig {
         value(self.app_name.as_deref()).unwrap_or(fallback)
     }
 
+    pub fn description_short(&self) -> Option<&str> {
+        trimmed(self.description_short.as_deref())
+    }
+
+    pub fn homepage(&self) -> Option<&str> {
+        trimmed(self.homepage.as_deref())
+    }
+
+    pub fn license_name(&self) -> Option<&str> {
+        trimmed(self.license_name.as_deref())
+    }
+
+    pub fn publisher(&self) -> Option<&str> {
+        trimmed(self.publisher.as_deref())
+    }
+
     pub fn validate(&self, formats: &[Format], root: &Path) -> Result<()> {
+        validate_single_line("homepage", self.homepage())?;
+        validate_single_line("description-short", self.description_short())?;
+        validate_single_line("license-name", self.license_name())?;
+        validate_single_line("publisher", self.publisher())?;
         crate::components::validate(self, root, formats)?;
         crate::formats::validate_config(self, formats, root)
     }
@@ -50,4 +74,19 @@ impl BreadboxConfig {
 
 fn value(value: Option<&str>) -> Option<&str> {
     value.filter(|value| !value.trim().is_empty())
+}
+
+fn trimmed(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn validate_single_line(name: &str, value: Option<&str>) -> Result<()> {
+    if let Some(value) = value
+        && value
+            .chars()
+            .any(|character| matches!(character, '\n' | '\r'))
+    {
+        bail!("{name} must not contain newlines");
+    }
+    Ok(())
 }

@@ -83,6 +83,8 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
+    util::validate_control_field("description-short", config.description_short(), true, "deb")?;
+    util::validate_control_field("publisher", config.publisher(), true, "deb")?;
     config.formats.deb.validate()
 }
 
@@ -108,24 +110,7 @@ pub(crate) fn package_name(name: &str) -> Result<String> {
 
 fn validate_deb_manifest(manifest: &CargoManifest) -> Result<()> {
     package_name(&manifest.package_name)?;
-    util::validate_control_field(
-        "[package].description",
-        manifest.description.as_deref(),
-        true,
-        "deb",
-    )?;
-    util::validate_control_field(
-        "[package].repository",
-        manifest.repository.as_deref(),
-        false,
-        "deb",
-    )?;
-    util::validate_control_field(
-        "[package].authors[0]",
-        manifest.authors.first().map(String::as_str),
-        true,
-        "deb",
-    )
+    Ok(())
 }
 
 fn build_deb(context: &BuildContext) -> Result<PathBuf> {
@@ -190,26 +175,14 @@ fn control_contents(
     section: Option<&str>,
 ) -> Result<String> {
     let description = config
-        .manifest
-        .description
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .context("[package].description is required for deb builds")?;
+        .breadbox
+        .description_short()
+        .context("description-short is required for deb builds")?;
     let maintainer = config
-        .manifest
-        .authors
-        .first()
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .context("[package].authors[0] is required for deb builds")?;
-    let homepage = config
-        .manifest
-        .repository
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
+        .breadbox
+        .publisher()
+        .context("publisher is required for deb builds")?;
+    let homepage = config.breadbox.homepage();
 
     let mut lines = vec![
         format!("Package: {}", package_name(&config.manifest.package_name)?),

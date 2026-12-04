@@ -53,6 +53,9 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
+    util::validate_control_field("description-short", config.description_short(), true, "rpm")?;
+    util::validate_control_field("license-name", config.license_name(), true, "rpm")?;
+    util::validate_control_field("publisher", config.publisher(), false, "rpm")?;
     config.formats.rpm.validate()
 }
 
@@ -67,30 +70,7 @@ fn package_name(name: &str) -> Result<String> {
 
 fn validate_rpm_manifest(manifest: &CargoManifest) -> Result<()> {
     package_name(&manifest.package_name)?;
-    util::validate_control_field(
-        "[package].description",
-        manifest.description.as_deref(),
-        true,
-        "rpm",
-    )?;
-    util::validate_control_field(
-        "[package].repository",
-        manifest.repository.as_deref(),
-        false,
-        "rpm",
-    )?;
-    util::validate_control_field(
-        "[package].license",
-        manifest.license.as_deref(),
-        true,
-        "rpm",
-    )?;
-    util::validate_control_field(
-        "[package].authors[0]",
-        manifest.authors.first().map(String::as_str),
-        false,
-        "rpm",
-    )
+    Ok(())
 }
 
 fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
@@ -108,21 +88,21 @@ fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
     fs::create_dir_all(&source_dir)?;
     let staged = staging::stage(&source_dir, context, &desktop.contents)?;
 
-    let description = config.manifest.description.as_deref().unwrap_or("");
-    let license_name = config.manifest.license.as_deref().unwrap_or("");
+    let description = config
+        .breadbox
+        .description_short()
+        .context("description-short is required for rpm builds")?;
+    let license_name = config
+        .breadbox
+        .license_name()
+        .context("license-name is required for rpm builds")?;
     let long_description = config.breadbox.linux.description_long()?;
 
     let mut spec = vec![
         format!("Name:       {package_name}"),
         format!("Version:    {rpm_version}"),
     ];
-    if let Some(publisher) = config
-        .manifest
-        .authors
-        .first()
-        .map(String::as_str)
-        .filter(|value| !value.trim().is_empty())
-    {
+    if let Some(publisher) = config.breadbox.publisher() {
         spec.push(format!("Vendor:     {publisher}"));
     }
     spec.extend([
@@ -131,12 +111,8 @@ fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
         format!("License:    {license_name}"),
         format!("BuildArch:  {}", rpm_arch(config.arch)),
     ]);
-    if let Some(homepage) = config
-        .manifest
-        .repository
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-    {
+    let homepage = config.breadbox.homepage();
+    if let Some(homepage) = homepage {
         spec.push(format!("URL:        {homepage}"));
     }
     for requires in config.breadbox.formats.rpm.extra_requires() {

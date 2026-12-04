@@ -71,6 +71,9 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
+    util::validate_control_field("description-short", config.description_short(), true, "pkg")?;
+    util::validate_control_field("license-name", config.license_name(), true, "pkg")?;
+    util::validate_control_field("publisher", config.publisher(), true, "pkg")?;
     config.formats.pkg.validate()
 }
 
@@ -90,30 +93,7 @@ pub(crate) fn package_name(name: &str) -> Result<String> {
 fn validate_pkg_manifest(manifest: &CargoManifest) -> Result<()> {
     package_name(&manifest.package_name)?;
     pkg_version(&manifest.version)?;
-    util::validate_control_field(
-        "[package].description",
-        manifest.description.as_deref(),
-        true,
-        "pkg",
-    )?;
-    util::validate_control_field(
-        "[package].repository",
-        manifest.repository.as_deref(),
-        false,
-        "pkg",
-    )?;
-    util::validate_control_field(
-        "[package].license",
-        manifest.license.as_deref(),
-        true,
-        "pkg",
-    )?;
-    util::validate_control_field(
-        "[package].authors[0]",
-        manifest.authors.first().map(String::as_str),
-        true,
-        "pkg",
-    )
+    Ok(())
 }
 
 fn build_pkg(context: &BuildContext) -> Result<PathBuf> {
@@ -148,16 +128,7 @@ fn build_pkg(context: &BuildContext) -> Result<PathBuf> {
         .current_dir(&work_dir)
         .env("PKGEXT", ".pkg.tar.zst")
         .env("PKGDEST", &artifact_dir)
-        .env(
-            "PACKAGER",
-            config
-                .manifest
-                .authors
-                .first()
-                .map(String::as_str)
-                .unwrap_or_default()
-                .trim(),
-        );
+        .env("PACKAGER", config.breadbox.publisher().unwrap_or_default());
     pipeline::execute(&mut command)?;
 
     let source = find_package(&artifact_dir, &expected)
@@ -252,30 +223,17 @@ fn pkgbuild(
     arch: &str,
 ) -> Result<String> {
     let description = config
-        .manifest
-        .description
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .context("[package].description is required for pkg builds")?;
+        .breadbox
+        .description_short()
+        .context("description-short is required for pkg builds")?;
     let license = config
-        .manifest
-        .license
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .context("[package].license is required for pkg builds")?;
+        .breadbox
+        .license_name()
+        .context("license-name is required for pkg builds")?;
     let format_config = &config.breadbox.formats.pkg;
-    if format_config.namcap
-        && config
-            .manifest
-            .repository
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .is_none()
-    {
-        bail!("[package].repository is required for pkg builds when namcap is enabled");
+    let homepage = config.breadbox.homepage();
+    if format_config.namcap && homepage.is_none() {
+        bail!("homepage is required for pkg builds when namcap is enabled");
     }
 
     let mut lines = vec![
@@ -285,13 +243,7 @@ fn pkgbuild(
         format!("pkgdesc={}", shell_quote(description)),
         format!("arch=({})", shell_quote(arch)),
     ];
-    if let Some(url) = config
-        .manifest
-        .repository
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
+    if let Some(url) = homepage {
         lines.push(format!("url={}", shell_quote(url)));
     }
     lines.push(format!("license=({})", shell_quote(license)));

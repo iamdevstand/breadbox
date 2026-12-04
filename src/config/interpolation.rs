@@ -290,7 +290,9 @@ fn resolve_manifest(key: &str, context: &ExpansionContext) -> Result<toml::Value
         "package-name" => scalar(manifest.package_name.clone(), index, field),
         "version" => scalar(manifest.version.clone(), index, field),
         "description" => option(manifest.description.as_deref(), index, field),
+        "homepage" => option(manifest.homepage.as_deref(), index, field),
         "repository" => option(manifest.repository.as_deref(), index, field),
+        "documentation" => option(manifest.documentation.as_deref(), index, field),
         "license" => option(manifest.license.as_deref(), index, field),
         "authors" => list(&manifest.authors, index, field),
         "binary-name" => scalar(manifest.binary_name.clone(), index, field),
@@ -474,7 +476,9 @@ mod tests {
                 package_name: "demo".to_string(),
                 version: "1.2.3".to_string(),
                 description: Some("Demo app".to_string()),
+                homepage: Some("https://example.com".to_string()),
                 repository: Some("https://example.com/demo".to_string()),
+                documentation: Some("https://docs.example.com/demo".to_string()),
                 license: Some("MIT".to_string()),
                 authors: vec!["Alice".to_string(), "Bob".to_string()],
                 binary_name: "demo".to_string(),
@@ -744,6 +748,43 @@ extra-depends = ["${config:app-name}"]
             get(&root, &["formats", "deb", "extra-depends"]),
             &array(&[string("demo")])
         );
+    }
+
+    #[test]
+    fn manifest_homepage_and_documentation_expand() {
+        let root = expand_toml(
+            r#"
+homepage = "${manifest:homepage}"
+
+[metadata]
+support-url = "${manifest:documentation}"
+"#,
+            Some(&snapshot()),
+        )
+        .unwrap();
+
+        assert_eq!(get(&root, &["homepage"]), &string("https://example.com"));
+        assert_eq!(
+            get(&root, &["metadata", "support-url"]),
+            &string("https://docs.example.com/demo")
+        );
+    }
+
+    #[test]
+    fn manifest_package_metadata_expands() {
+        let root = expand_toml(
+            r#"
+description-short = "${manifest:description}"
+license-name = "${manifest:license}"
+publisher = "Built by ${manifest:authors.0}"
+"#,
+            Some(&snapshot()),
+        )
+        .unwrap();
+
+        assert_eq!(get(&root, &["description-short"]), &string("Demo app"));
+        assert_eq!(get(&root, &["license-name"]), &string("MIT"));
+        assert_eq!(get(&root, &["publisher"]), &string("Built by Alice"));
     }
 
     #[test]

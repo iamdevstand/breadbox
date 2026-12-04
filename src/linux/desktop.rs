@@ -163,12 +163,7 @@ fn generated_entries(config: &BuildConfig) -> Result<DesktopEntries> {
         "Categories",
         parse_list_value(config.breadbox.linux.categories()?)?,
     )?;
-    if let Some(comment) = config
-        .manifest
-        .description
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-    {
+    if let Some(comment) = config.breadbox.description_short() {
         entries.set_scalar("Comment", comment)?;
     }
     if !config.breadbox.linux.icons.is_empty() {
