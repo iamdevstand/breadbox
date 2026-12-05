@@ -59,13 +59,13 @@ fn stage_linux(
         "appimage" => root.join(name),
         "deb" => root
             .join("usr/share/doc")
-            .join(crate::formats::deb::package_name(
+            .join(crate::formats::deb_package_name(
                 &config.manifest.package_name,
             )?)
             .join("copyright"),
         "pkg" => root
             .join("usr/share/licenses")
-            .join(crate::formats::pkg::package_name(
+            .join(crate::formats::pkg_package_name(
                 &config.manifest.package_name,
             )?)
             .join(name),
