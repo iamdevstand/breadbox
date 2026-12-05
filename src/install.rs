@@ -1,47 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
+use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde::Deserialize;
 
 use crate::formats::Format;
-use crate::project::resolve_path;
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct InstallTarget {
-    key: &'static str,
-    validate_destination: fn(&str, &str) -> Result<()>,
-}
+mod file;
+mod target;
 
-impl InstallTarget {
-    pub(crate) const fn new(
-        key: &'static str,
-        validate_destination: fn(&str, &str) -> Result<()>,
-    ) -> Self {
-        Self {
-            key,
-            validate_destination,
-        }
-    }
-
-    pub(crate) fn key(self) -> &'static str {
-        self.key
-    }
-
-    pub(crate) fn validate_destination(self, destination: &str, id: &str) -> Result<()> {
-        (self.validate_destination)(destination, id)
-    }
-}
-
-impl PartialEq for InstallTarget {
-    fn eq(&self, other: &Self) -> bool {
-        self.key == other.key
-    }
-}
-
-impl Eq for InstallTarget {}
+pub(crate) use file::{
+    CommonInstallFile, CommonResolvedInstallFile, ValidatedCommonFile, resolve_common_file,
+    validate_common_file,
+};
+pub(crate) use target::InstallTarget;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -81,7 +53,7 @@ impl ResolvedInstall {
     ) -> Vec<&crate::linux::install::ResolvedInstallFile> {
         self.linux
             .iter()
-            .filter(|file| match &file.formats {
+            .filter(|file| match &file.common.formats {
                 Some(formats) => formats.contains(&format),
                 None => true,
             })
@@ -121,150 +93,4 @@ impl InstallConfig {
         }
         Ok(())
     }
-}
-
-pub(crate) fn resolve_source(root: &Path, source: &str, id: &str) -> Result<PathBuf> {
-    if source.trim().is_empty() {
-        bail!("install file '{id}' has empty source");
-    }
-    Ok(resolve_path(root, source))
-}
-
-pub(crate) fn resolve_destination(
-    target: InstallTarget,
-    destination: &str,
-    id: &str,
-) -> Result<PathBuf> {
-    target.validate_destination(destination, id)?;
-    Ok(PathBuf::from(destination))
-}
-
-pub(crate) fn validate_source(id: &str, source: &str) -> Result<()> {
-    if source.trim().is_empty() {
-        bail!("install file '{id}' has empty source");
-    }
-    Ok(())
-}
-
-pub(crate) fn detect_recursive(source: &Path, id: &str, recursive: bool) -> Result<bool> {
-    if source.is_dir() {
-        Ok(true)
-    } else if source.is_file() {
-        if recursive {
-            bail!("install file '{id}' sets recursive=true but source is a file");
-        }
-        Ok(false)
-    } else {
-        bail!(
-            "install file '{id}' source does not exist: {}",
-            source.display()
-        )
-    }
-}
-
-pub(crate) fn resolve_format_filter(
-    id: &str,
-    values: Option<&[String]>,
-    target: InstallTarget,
-) -> Result<Option<Vec<Format>>> {
-    let Some(values) = values else {
-        return Ok(None);
-    };
-
-    let mut resolved = Vec::new();
-    for value in values {
-        let value = value.trim();
-        if value.is_empty() {
-            bail!("install file '{id}' has an empty format entry");
-        }
-        let format = Format::from_str(value)
-            .map_err(|_| anyhow::anyhow!("install file '{id}' has unknown format '{value}'"))?;
-        if !format.install_targets.contains(&target) {
-            bail!(
-                "install file '{id}' format '{value}' does not support [install.{}]",
-                target.key()
-            );
-        }
-        if !resolved.contains(&format) {
-            resolved.push(format);
-        }
-    }
-    if resolved.is_empty() {
-        bail!("install file '{id}' has an empty format filter");
-    }
-    Ok(Some(resolved))
-}
-
-pub(crate) fn ensure_can_overwrite(
-    destination: &Path,
-    display_destination: &Path,
-    id: &str,
-    force: bool,
-) -> Result<()> {
-    if destination.is_dir() {
-        bail!(
-            "install file '{id}' cannot replace an existing directory with a file: {}",
-            display_destination.display()
-        );
-    }
-    if !force && destination.exists() {
-        bail!(
-            "install file '{id}' would overwrite an already staged file: {}. Set force = true to overwrite",
-            display_destination.display()
-        );
-    }
-    Ok(())
-}
-
-pub(crate) fn preflight_dir_recursive(
-    source: &Path,
-    destination: &Path,
-    display_destination: &Path,
-    id: &str,
-    force: bool,
-) -> Result<()> {
-    if destination.is_file() {
-        bail!(
-            "install file '{id}' cannot replace an existing file with a directory: {}",
-            display_destination.display()
-        );
-    }
-    for entry in
-        fs::read_dir(source).with_context(|| format!("cannot read {}", source.display()))?
-    {
-        let entry = entry?;
-        let path = entry.path();
-        let target = destination.join(entry.file_name());
-        let display_target = display_destination.join(entry.file_name());
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            preflight_dir_recursive(&path, &target, &display_target, id, force)?;
-        } else if file_type.is_file() {
-            ensure_can_overwrite(&target, &display_target, id, force)?;
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<Vec<PathBuf>> {
-    fs::create_dir_all(destination)
-        .with_context(|| format!("cannot create directory: {}", destination.display()))?;
-    let mut copied = Vec::new();
-    for entry in
-        fs::read_dir(source).with_context(|| format!("cannot read {}", source.display()))?
-    {
-        let entry = entry?;
-        let path = entry.path();
-        let target = destination.join(entry.file_name());
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            copied.extend(copy_dir_recursive(&path, &target)?);
-        } else if file_type.is_file() {
-            fs::copy(&path, &target).with_context(|| {
-                format!("cannot copy {} to {}", path.display(), target.display())
-            })?;
-            copied.push(target);
-        }
-    }
-    Ok(copied)
 }

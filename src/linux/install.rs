@@ -7,9 +7,8 @@ use serde::Deserialize;
 
 use crate::formats::Format;
 use crate::install::{
-    InstallTarget, copy_dir_recursive, detect_recursive, ensure_can_overwrite,
-    preflight_dir_recursive, resolve_destination, resolve_format_filter, resolve_source,
-    validate_source,
+    CommonInstallFile, CommonResolvedInstallFile, InstallTarget, ValidatedCommonFile,
+    resolve_common_file, validate_common_file,
 };
 
 pub(crate) static TARGET: InstallTarget = InstallTarget::new("linux", validate_destination);
@@ -35,29 +34,18 @@ pub enum FileRole {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct InstallFile {
-    source: String,
-    destination: String,
-    #[serde(default)]
-    recursive: bool,
-    #[serde(default)]
-    force: bool,
+    #[serde(flatten)]
+    common: CommonInstallFile,
     #[serde(default)]
     role: FileRole,
     mode: Option<String>,
-    #[serde(default)]
-    formats: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ResolvedInstallFile {
-    pub id: String,
-    pub source: PathBuf,
-    pub destination: PathBuf,
-    pub recursive: bool,
-    pub force: bool,
+    pub common: CommonResolvedInstallFile,
     pub role: FileRole,
     pub mode: Option<u32>,
-    pub formats: Option<Vec<Format>>,
 }
 
 impl InstallFiles {
@@ -70,8 +58,8 @@ impl InstallFiles {
 }
 
 struct ValidatedFile {
+    common: ValidatedCommonFile,
     mode: Option<u32>,
-    formats: Option<Vec<Format>>,
 }
 
 fn validate_file(
@@ -80,20 +68,15 @@ fn validate_file(
     target: InstallTarget,
     selected: Option<&[Format]>,
 ) -> Result<Option<ValidatedFile>> {
-    let formats = resolve_format_filter(id, file.formats.as_deref(), target)?;
-    if let Some(selected) = selected
-        && let Some(formats) = &formats
-        && !formats.iter().any(|format| selected.contains(format))
-    {
+    let Some(common) = validate_common_file(id, &file.common, target, selected)? else {
         return Ok(None);
-    }
+    };
 
-    validate_source(id, &file.source)?;
     let mode = resolve_mode(file.mode.as_deref(), id)?;
-    if mode.is_some() && file.recursive {
+    if mode.is_some() && file.common.recursive {
         bail!("install file '{id}' cannot set mode when recursive");
     }
-    Ok(Some(ValidatedFile { mode, formats }))
+    Ok(Some(ValidatedFile { common, mode }))
 }
 
 pub fn resolve_files(
@@ -108,47 +91,45 @@ pub fn resolve_files(
             continue;
         };
 
-        let source = resolve_source(root, &file.source, id)?;
-        let destination = resolve_destination(target, &file.destination, id)?;
-        let recursive = detect_recursive(&source, id, file.recursive)?;
-        if validated.mode.is_some() && recursive {
+        let common = resolve_common_file(root, target, id, &file.common, validated.common)?;
+        if validated.mode.is_some() && common.recursive {
             bail!("install file '{id}' cannot set mode when recursive");
         }
 
         resolved.push(ResolvedInstallFile {
-            id: id.clone(),
-            source,
-            destination,
-            recursive,
-            force: file.force,
+            common,
             role: file.role,
             mode: validated.mode,
-            formats: validated.formats,
         });
     }
     Ok(resolved)
 }
 
 pub fn copy_install_file(destination: &Path, file: &ResolvedInstallFile) -> Result<Vec<PathBuf>> {
-    let copied = if file.recursive {
+    let copied = if file.common.recursive {
         preflight_dir_recursive(
-            &file.source,
+            &file.common.source,
             destination,
-            &file.destination,
-            &file.id,
-            file.force,
+            &file.common.destination,
+            &file.common.id,
+            file.common.force,
         )?;
-        copy_dir_recursive(&file.source, destination)?
+        copy_dir_recursive(&file.common.source, destination)?
     } else {
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("cannot create directory: {}", parent.display()))?;
         }
-        ensure_can_overwrite(destination, &file.destination, &file.id, file.force)?;
-        fs::copy(&file.source, destination).with_context(|| {
+        ensure_can_overwrite(
+            destination,
+            &file.common.destination,
+            &file.common.id,
+            file.common.force,
+        )?;
+        fs::copy(&file.common.source, destination).with_context(|| {
             format!(
                 "cannot copy install file '{}' to {}",
-                file.id,
+                file.common.id,
                 destination.display()
             )
         })?;
@@ -158,6 +139,80 @@ pub fn copy_install_file(destination: &Path, file: &ResolvedInstallFile) -> Resu
     if let Some(mode) = file.mode {
         for path in &copied {
             set_mode(path, mode)?;
+        }
+    }
+    Ok(copied)
+}
+
+fn ensure_can_overwrite(
+    destination: &Path,
+    display_destination: &Path,
+    id: &str,
+    force: bool,
+) -> Result<()> {
+    if destination.is_dir() {
+        bail!(
+            "install file '{id}' cannot replace an existing directory with a file: {}",
+            display_destination.display()
+        );
+    }
+    if !force && destination.exists() {
+        bail!(
+            "install file '{id}' would overwrite an already staged file: {}. Set force = true to overwrite",
+            display_destination.display()
+        );
+    }
+    Ok(())
+}
+
+fn preflight_dir_recursive(
+    source: &Path,
+    destination: &Path,
+    display_destination: &Path,
+    id: &str,
+    force: bool,
+) -> Result<()> {
+    if destination.is_file() {
+        bail!(
+            "install file '{id}' cannot replace an existing file with a directory: {}",
+            display_destination.display()
+        );
+    }
+    for entry in
+        fs::read_dir(source).with_context(|| format!("cannot read {}", source.display()))?
+    {
+        let entry = entry?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        let display_target = display_destination.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            preflight_dir_recursive(&path, &target, &display_target, id, force)?;
+        } else if file_type.is_file() {
+            ensure_can_overwrite(&target, &display_target, id, force)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<Vec<PathBuf>> {
+    fs::create_dir_all(destination)
+        .with_context(|| format!("cannot create directory: {}", destination.display()))?;
+    let mut copied = Vec::new();
+    for entry in
+        fs::read_dir(source).with_context(|| format!("cannot read {}", source.display()))?
+    {
+        let entry = entry?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            copied.extend(copy_dir_recursive(&path, &target)?);
+        } else if file_type.is_file() {
+            fs::copy(&path, &target).with_context(|| {
+                format!("cannot copy {} to {}", path.display(), target.display())
+            })?;
+            copied.push(target);
         }
     }
     Ok(copied)

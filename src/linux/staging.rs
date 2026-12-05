@@ -76,9 +76,10 @@ pub(crate) fn stage_install_files(
 ) -> Result<()> {
     for file in context.config.resolved.linux_files_for(context.format) {
         let destination = root.join(
-            file.destination
+            file.common
+                .destination
                 .strip_prefix("/")
-                .unwrap_or(&file.destination),
+                .unwrap_or(&file.common.destination),
         );
         for path in install::copy_install_file(&destination, file)? {
             push_file(files, path, file.role);
