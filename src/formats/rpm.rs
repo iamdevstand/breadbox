@@ -67,7 +67,7 @@ fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
     config.formats.rpm.validate()
 }
 
-fn package_name(name: &str) -> Result<String> {
+pub(crate) fn package_name(name: &str) -> Result<String> {
     util::sanitize_package_name(
         name,
         |character| matches!(character, '.' | '+' | '-'),

@@ -54,7 +54,9 @@ fn stage_linux(
     let destination = match context.format.name {
         "rpm" => root
             .join("usr/share/licenses")
-            .join(&config.manifest.package_name)
+            .join(crate::formats::rpm_package_name(
+                &config.manifest.package_name,
+            )?)
             .join(name),
         "appimage" => root.join(name),
         "deb" => root

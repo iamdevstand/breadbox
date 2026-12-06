@@ -21,6 +21,7 @@ mod util;
 
 pub(crate) use deb::package_name as deb_package_name;
 pub(crate) use pkg::package_name as pkg_package_name;
+pub(crate) use rpm::package_name as rpm_package_name;
 pub(crate) use select::{CliFormatParser, resolve_cli_formats};
 
 static FORMATS: &[Format] = &[appimage::SPEC, deb::SPEC, pkg::SPEC, raw::SPEC, rpm::SPEC];
