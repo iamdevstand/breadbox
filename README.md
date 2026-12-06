@@ -2,7 +2,7 @@
 
 A Rust build system for desktop applications.
 
-> Early release: breadbox is at `0.0.1-alpha.1` while the CLI and config format are still changing. Expect breaking changes while it is `0.0.x`.
+> Early release: breadbox is at `0.0.1-alpha.2` while the CLI and config format are still changing. Expect breaking changes while it is `0.0.x`.
 
 ## Documentation
 
@@ -11,7 +11,7 @@ The [Breadbox Manual](https://breadbox.iamdevstand.com/) covers the CLI, config 
 ## Install
 
 ```sh
-cargo install breadbox --version 0.0.1-alpha.1 --locked
+cargo install breadbox --version 0.0.1-alpha.2 --locked
 ```
 
 Check that it is on your PATH:
