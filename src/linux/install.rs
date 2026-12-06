@@ -186,7 +186,12 @@ fn preflight_dir_recursive(
         let target = destination.join(entry.file_name());
         let display_target = display_destination.join(entry.file_name());
         let file_type = entry.file_type()?;
-        if file_type.is_dir() {
+        if file_type.is_symlink() {
+            bail!(
+                "install file '{id}' contains a symbolic link, which is not supported: {}",
+                path.display()
+            );
+        } else if file_type.is_dir() {
             preflight_dir_recursive(&path, &target, &display_target, id, force)?;
         } else if file_type.is_file() {
             ensure_can_overwrite(&target, &display_target, id, force)?;
