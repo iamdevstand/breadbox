@@ -155,10 +155,11 @@ fn build_deb(context: &BuildContext) -> Result<PathBuf> {
     };
     let control = control_contents(config, &stage, depends.as_deref(), deb_settings.section())?;
     let control_dir = stage.join("DEBIAN");
-    fs::create_dir_all(&control_dir)
-        .with_context(|| format!("cannot create directory: {}", control_dir.display()))?;
-    fs::write(control_dir.join("control"), control)
-        .with_context(|| format!("cannot write {}", control_dir.join("control").display()))?;
+    linux_install::create_dirs(&control_dir)?;
+    let control_path = control_dir.join("control");
+    fs::write(&control_path, control)
+        .with_context(|| format!("cannot write {}", control_path.display()))?;
+    linux_install::set_mode(&control_path, linux_install::DEFAULT_FILE_MODE)?;
     write_conffiles(&control_dir, &stage, &staged)?;
 
     let destination = config
@@ -253,7 +254,8 @@ fn write_conffiles(control_dir: &Path, stage: &Path, staged: &staging::StagedPat
 
     let path = control_dir.join("conffiles");
     let contents = format!("{}\n", entries.into_iter().collect::<Vec<_>>().join("\n"));
-    fs::write(&path, contents).with_context(|| format!("cannot write {}", path.display()))
+    fs::write(&path, contents).with_context(|| format!("cannot write {}", path.display()))?;
+    linux_install::set_mode(&path, linux_install::DEFAULT_FILE_MODE)
 }
 
 fn elf_paths(staged: &staging::StagedPaths) -> Result<Vec<PathBuf>> {

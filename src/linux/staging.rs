@@ -34,10 +34,8 @@ pub(crate) fn stage_base(
     let applications = root.join("usr/share/applications");
     let mut files = Vec::new();
 
-    fs::create_dir_all(&bin_dir)
-        .with_context(|| format!("cannot create directory: {}", bin_dir.display()))?;
-    fs::create_dir_all(&applications)
-        .with_context(|| format!("cannot create directory: {}", applications.display()))?;
+    install::create_dirs(&bin_dir)?;
+    install::create_dirs(&applications)?;
 
     let binary = bin_dir.join(&config.manifest.binary_name);
     fs::copy(config.binary_path(), &binary)
@@ -48,15 +46,16 @@ pub(crate) fn stage_base(
     let desktop = applications.join(format!("{identifier}.desktop"));
     fs::write(&desktop, desktop_contents)
         .with_context(|| format!("cannot write desktop file: {}", desktop.display()))?;
+    install::set_mode(&desktop, install::DEFAULT_FILE_MODE)?;
     push_file(&mut files, desktop.clone(), FileRole::Data);
 
     for icon in config.breadbox.linux.resolved_icons(&config.project_root)? {
         let dir = root.join(format!("usr/share/icons/hicolor/{}/apps", icon.size));
-        fs::create_dir_all(&dir)
-            .with_context(|| format!("cannot create directory: {}", dir.display()))?;
+        install::create_dirs(&dir)?;
         let destination = dir.join(format!("{identifier}.{}", icon.extension));
         fs::copy(&icon.source, &destination)
             .with_context(|| format!("cannot stage icon to {}", destination.display()))?;
+        install::set_mode(&destination, install::DEFAULT_FILE_MODE)?;
         push_file(&mut files, destination, FileRole::Data);
     }
 

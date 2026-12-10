@@ -98,8 +98,7 @@ fn build_appimage(context: &BuildContext) -> Result<PathBuf> {
     let appdir = context
         .temp
         .join(format!("{}.AppDir", config.manifest.package_name));
-    fs::create_dir_all(&appdir)
-        .with_context(|| format!("cannot create directory: {}", appdir.display()))?;
+    install::create_dirs(&appdir)?;
     let mut staged = staging::stage_base(&appdir, context, &desktop.contents)?;
 
     staging::stage_install_files(&appdir, context, &mut staged.files)?;
@@ -108,6 +107,7 @@ fn build_appimage(context: &BuildContext) -> Result<PathBuf> {
     if !top_desktop.exists() {
         fs::copy(&staged.desktop, &top_desktop)
             .with_context(|| format!("cannot stage desktop file to {}", top_desktop.display()))?;
+        install::set_mode(&top_desktop, install::DEFAULT_FILE_MODE)?;
         staging::push_file(
             &mut staged.files,
             top_desktop.clone(),
@@ -131,6 +131,7 @@ fn build_appimage(context: &BuildContext) -> Result<PathBuf> {
     if hicolor_icon != staged_icon && !hicolor_icon.exists() {
         fs::copy(&staged_icon, &hicolor_icon)
             .with_context(|| format!("cannot stage icon to {}", hicolor_icon.display()))?;
+        install::set_mode(&hicolor_icon, install::DEFAULT_FILE_MODE)?;
         staging::push_file(
             &mut staged.files,
             hicolor_icon.clone(),
@@ -141,6 +142,7 @@ fn build_appimage(context: &BuildContext) -> Result<PathBuf> {
     if !top_icon.exists() {
         fs::copy(&hicolor_icon, &top_icon)
             .with_context(|| format!("cannot stage icon to {}", top_icon.display()))?;
+        install::set_mode(&top_icon, install::DEFAULT_FILE_MODE)?;
         staging::push_file(&mut staged.files, top_icon, install::FileRole::Data);
     }
 

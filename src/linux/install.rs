@@ -7,11 +7,15 @@ use serde::Deserialize;
 
 use crate::formats::Format;
 use crate::install::{
-    CommonInstallFile, CommonResolvedInstallFile, InstallTarget, ValidatedCommonFile,
-    resolve_common_file, validate_common_file,
+    CommonInstallFile, CommonResolvedInstallFile, InstallSourceKind, InstallTarget,
+    ValidatedCommonFile, resolve_common_file, validate_common_file,
 };
 
 pub(crate) static TARGET: InstallTarget = InstallTarget::new("linux", validate_destination);
+
+pub(crate) const DEFAULT_FILE_MODE: u32 = 0o644;
+pub(crate) const DEFAULT_EXEC_MODE: u32 = 0o755;
+pub(crate) const DEFAULT_DIR_MODE: u32 = 0o755;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -73,9 +77,6 @@ fn validate_file(
     };
 
     let mode = resolve_mode(file.mode.as_deref(), id)?;
-    if mode.is_some() && file.common.recursive {
-        bail!("install file '{id}' cannot set mode when recursive");
-    }
     Ok(Some(ValidatedFile { common, mode }))
 }
 
@@ -92,9 +93,7 @@ pub fn resolve_files(
         };
 
         let common = resolve_common_file(root, target, id, &file.common, validated.common)?;
-        if validated.mode.is_some() && common.recursive {
-            bail!("install file '{id}' cannot set mode when recursive");
-        }
+        warn_special_mode(id, validated.mode);
 
         resolved.push(ResolvedInstallFile {
             common,
@@ -106,42 +105,41 @@ pub fn resolve_files(
 }
 
 pub fn copy_install_file(destination: &Path, file: &ResolvedInstallFile) -> Result<Vec<PathBuf>> {
-    let copied = if file.common.recursive {
-        preflight_dir_recursive(
-            &file.common.source,
-            destination,
-            &file.common.destination,
-            &file.common.id,
-            file.common.force,
-        )?;
-        copy_dir_recursive(&file.common.source, destination)?
-    } else {
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("cannot create directory: {}", parent.display()))?;
+    match file.common.kind {
+        InstallSourceKind::Dir => {
+            preflight_dir_recursive(
+                &file.common.source,
+                destination,
+                &file.common.destination,
+                &file.common.id,
+                file.common.force,
+            )?;
+            copy_dir_recursive(&file.common.source, destination, file.mode)
         }
-        ensure_can_overwrite(
-            destination,
-            &file.common.destination,
-            &file.common.id,
-            file.common.force,
-        )?;
-        fs::copy(&file.common.source, destination).with_context(|| {
-            format!(
-                "cannot copy install file '{}' to {}",
-                file.common.id,
-                destination.display()
-            )
-        })?;
-        vec![destination.to_path_buf()]
-    };
-
-    if let Some(mode) = file.mode {
-        for path in &copied {
-            set_mode(path, mode)?;
+        InstallSourceKind::File => {
+            if let Some(parent) = destination.parent() {
+                create_dirs(parent)?;
+            }
+            ensure_can_overwrite(
+                destination,
+                &file.common.destination,
+                &file.common.id,
+                file.common.force,
+            )?;
+            fs::copy(&file.common.source, destination).with_context(|| {
+                format!(
+                    "cannot copy install file '{}' to {}",
+                    file.common.id,
+                    destination.display()
+                )
+            })?;
+            let mode = file
+                .mode
+                .unwrap_or_else(|| default_file_mode(&file.common.source));
+            set_mode(destination, mode)?;
+            Ok(vec![destination.to_path_buf()])
         }
     }
-    Ok(copied)
 }
 
 fn ensure_can_overwrite(
@@ -200,9 +198,12 @@ fn preflight_dir_recursive(
     Ok(())
 }
 
-fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<Vec<PathBuf>> {
-    fs::create_dir_all(destination)
-        .with_context(|| format!("cannot create directory: {}", destination.display()))?;
+fn copy_dir_recursive(
+    source: &Path,
+    destination: &Path,
+    base_mode: Option<u32>,
+) -> Result<Vec<PathBuf>> {
+    create_dirs(destination)?;
     let mut copied = Vec::new();
     for entry in
         fs::read_dir(source).with_context(|| format!("cannot read {}", source.display()))?
@@ -212,11 +213,12 @@ fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<Vec<PathBuf>>
         let target = destination.join(entry.file_name());
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
-            copied.extend(copy_dir_recursive(&path, &target)?);
+            copied.extend(copy_dir_recursive(&path, &target, base_mode)?);
         } else if file_type.is_file() {
             fs::copy(&path, &target).with_context(|| {
                 format!("cannot copy {} to {}", path.display(), target.display())
             })?;
+            set_mode(&target, recursive_file_mode(base_mode, &path))?;
             copied.push(target);
         }
     }
@@ -256,12 +258,72 @@ fn resolve_mode(value: Option<&str>, id: &str) -> Result<Option<u32>> {
     Ok(Some(mode))
 }
 
+fn warn_special_mode(id: &str, mode: Option<u32>) {
+    if let Some(mode) = mode
+        && mode & 0o7000 != 0
+    {
+        crate::output::warning(&format!(
+            "install file '{id}' mode sets special permission bits (0o{mode:o})"
+        ));
+    }
+}
+
+pub(crate) fn default_file_mode(source: &Path) -> u32 {
+    if source_is_executable(source) {
+        DEFAULT_EXEC_MODE
+    } else {
+        DEFAULT_FILE_MODE
+    }
+}
+
+fn recursive_file_mode(base_mode: Option<u32>, source: &Path) -> u32 {
+    let Some(base_mode) = base_mode else {
+        return default_file_mode(source);
+    };
+    if base_mode & 0o111 != 0 || !source_is_executable(source) {
+        return base_mode;
+    }
+    base_mode | ((base_mode & 0o444) >> 2)
+}
+
+#[cfg(unix)]
+fn source_is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::metadata(path)
+        .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn source_is_executable(_path: &Path) -> bool {
+    false
+}
+
+pub(crate) fn create_dirs(path: &Path) -> Result<()> {
+    let mut missing = Vec::new();
+    let mut current = Some(path);
+    while let Some(directory) = current {
+        if directory.as_os_str().is_empty() || directory.exists() {
+            break;
+        }
+        missing.push(directory.to_path_buf());
+        current = directory.parent();
+    }
+    fs::create_dir_all(path)
+        .with_context(|| format!("cannot create directory: {}", path.display()))?;
+    for directory in &missing {
+        set_mode(directory, DEFAULT_DIR_MODE)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn set_executable(path: &Path) -> Result<()> {
     set_mode(path, 0o755)
 }
 
 #[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> Result<()> {
+pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let mut permissions = fs::metadata(path)
@@ -273,6 +335,24 @@ fn set_mode(path: &Path, mode: u32) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
+pub(crate) fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
     bail!("cannot set file permissions on this platform")
+}
+
+pub(crate) fn mode_of(path: &Path) -> Result<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        Ok(fs::metadata(path)
+            .with_context(|| format!("cannot read permissions: {}", path.display()))?
+            .permissions()
+            .mode()
+            & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(DEFAULT_FILE_MODE)
+    }
 }

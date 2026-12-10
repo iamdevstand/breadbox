@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::components::{Component, ComponentsConfig, FormatSupport};
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
-use crate::linux::install::FileRole;
+use crate::linux::install::{self, FileRole};
 use crate::linux::staging::{self, StagedInstallFile};
 use crate::pipeline::BuildContext;
 use crate::project::resolve_path;
@@ -74,11 +74,11 @@ fn stage_linux(
         other => bail!("license component has no layout for format '{other}'"),
     };
     if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("cannot create directory: {}", parent.display()))?;
+        install::create_dirs(parent)?;
     }
     fs::copy(&source, &destination)
         .with_context(|| format!("cannot stage license file to {}", destination.display()))?;
+    install::set_mode(&destination, install::DEFAULT_FILE_MODE)?;
     staging::push_file(files, destination, FileRole::License);
     Ok(())
 }

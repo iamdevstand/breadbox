@@ -146,7 +146,7 @@ fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
         String::new(),
         "%files".to_string(),
     ]);
-    spec.extend(file_entries(&source_dir, &staged));
+    spec.extend(file_entries(&source_dir, &staged)?);
 
     let spec_path = rpmbuild_dir
         .join("SPECS")
@@ -181,7 +181,7 @@ fn rpm_arch(arch: Arch) -> &'static str {
     }
 }
 
-fn file_entries(root: &Path, staged: &staging::StagedPaths) -> Vec<String> {
+fn file_entries(root: &Path, staged: &staging::StagedPaths) -> Result<Vec<String>> {
     let mut entries = Vec::new();
     for file in &staged.files {
         let relative = file
@@ -190,19 +190,23 @@ fn file_entries(root: &Path, staged: &staging::StagedPaths) -> Vec<String> {
             .unwrap_or(&file.destination);
         let unix = Path::new("/").join(relative).to_string_lossy().into_owned();
         let pattern = rpm_file_pattern(&unix);
+        let mode = linux_install::mode_of(&file.destination)?;
+        let attr = format!("%attr({mode:04o},root,root)");
         let entry = match file.role {
-            FileRole::License | FileRole::Copyright => format!("%license {pattern}"),
-            FileRole::Doc => format!("%doc {pattern}"),
-            FileRole::Config => format!("%config(noreplace) {pattern}"),
-            FileRole::Data if unix.starts_with("/usr/share/licenses/") => {
-                format!("%license {pattern}")
+            FileRole::License | FileRole::Copyright => {
+                format!("{attr} %license {pattern}")
             }
-            FileRole::Data => pattern,
+            FileRole::Doc => format!("{attr} %doc {pattern}"),
+            FileRole::Config => format!("{attr} %config(noreplace) {pattern}"),
+            FileRole::Data if unix.starts_with("/usr/share/licenses/") => {
+                format!("{attr} %license {pattern}")
+            }
+            FileRole::Data => format!("{attr} {pattern}"),
         };
         entries.push(entry);
     }
     entries.sort();
-    entries
+    Ok(entries)
 }
 
 fn rpm_file_pattern(path: &str) -> String {

@@ -21,12 +21,18 @@ pub struct CommonInstallFile {
     pub formats: Option<Vec<String>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstallSourceKind {
+    File,
+    Dir,
+}
+
 #[derive(Debug, Clone)]
 pub struct CommonResolvedInstallFile {
     pub id: String,
     pub source: PathBuf,
     pub destination: PathBuf,
-    pub recursive: bool,
+    pub kind: InstallSourceKind,
     pub force: bool,
     pub formats: Option<Vec<Format>>,
 }
@@ -63,12 +69,12 @@ pub(crate) fn resolve_common_file(
 ) -> Result<CommonResolvedInstallFile> {
     let source = resolve_source(root, &file.source, id)?;
     let destination = resolve_destination(target, &file.destination, id)?;
-    let recursive = detect_recursive(&source, id, file.recursive)?;
+    let kind = detect_kind(&source, id, file.recursive)?;
     Ok(CommonResolvedInstallFile {
         id: id.to_owned(),
         source,
         destination,
-        recursive,
+        kind,
         force: file.force,
         formats: validated.formats,
     })
@@ -91,14 +97,14 @@ fn validate_source(id: &str, source: &str) -> Result<()> {
     Ok(())
 }
 
-fn detect_recursive(source: &Path, id: &str, recursive: bool) -> Result<bool> {
+fn detect_kind(source: &Path, id: &str, recursive: bool) -> Result<InstallSourceKind> {
     if source.is_dir() {
-        Ok(true)
+        Ok(InstallSourceKind::Dir)
     } else if source.is_file() {
         if recursive {
             bail!("install file '{id}' sets recursive=true but source is a file");
         }
-        Ok(false)
+        Ok(InstallSourceKind::File)
     } else {
         bail!(
             "install file '{id}' source does not exist: {}",

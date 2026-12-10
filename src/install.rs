@@ -10,8 +10,8 @@ mod file;
 mod target;
 
 pub(crate) use file::{
-    CommonInstallFile, CommonResolvedInstallFile, ValidatedCommonFile, resolve_common_file,
-    validate_common_file,
+    CommonInstallFile, CommonResolvedInstallFile, InstallSourceKind, ValidatedCommonFile,
+    resolve_common_file, validate_common_file,
 };
 pub(crate) use target::InstallTarget;
 
