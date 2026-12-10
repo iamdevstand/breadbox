@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::build_config::BuildConfig;
@@ -8,6 +8,7 @@ use crate::components;
 use crate::config::BreadboxConfig;
 use crate::linux::config::DesktopConfig;
 use crate::pipeline::BuildContext;
+use crate::validation::Validation;
 
 #[derive(Debug, Clone, Eq, PartialEq, Deserialize)]
 #[serde(untagged)]
@@ -23,35 +24,41 @@ pub struct DesktopFile {
 }
 
 pub(crate) fn validate_config(config: &DesktopConfig) -> Result<()> {
-    validate_values(&config.entries)?;
+    let mut validation = Validation::new();
+    validation.check(validate_values(&config.entries));
     for (id, values) in &config.actions {
-        validate_action_id(id)?;
-        validate_values(values)?;
+        validation.check(validate_action_id(id));
+        validation.check(validate_values(values));
     }
-    Ok(())
+    validation.finish()
 }
 
 fn validate_values(values: &BTreeMap<String, DesktopValue>) -> Result<()> {
+    let mut validation = Validation::new();
     for (key, value) in values {
-        validate_key(key).with_context(|| format!("invalid desktop entry key '{key}'"))?;
+        validation
+            .check(validate_key(key).with_context(|| format!("invalid desktop entry key '{key}'")));
         match value {
-            DesktopValue::Scalar(value) => validate_value(value)
-                .with_context(|| format!("invalid desktop value for '{key}'"))?,
+            DesktopValue::Scalar(value) => validation.check(
+                validate_value(value).with_context(|| format!("invalid desktop value for '{key}'")),
+            ),
             DesktopValue::List(values) => {
                 if values.is_empty() {
-                    bail!("desktop entry '{key}' cannot be an empty list");
+                    validation.push(anyhow!("desktop entry '{key}' cannot be an empty list"));
                 }
                 for value in values {
                     if value.trim().is_empty() {
-                        bail!("desktop entry '{key}' has an empty list item");
+                        validation.push(anyhow!("desktop entry '{key}' has an empty list item"));
                     }
-                    validate_value(value)
-                        .with_context(|| format!("invalid desktop value for '{key}'"))?;
+                    validation.check(
+                        validate_value(value)
+                            .with_context(|| format!("invalid desktop value for '{key}'")),
+                    );
                 }
             }
         }
     }
-    Ok(())
+    validation.finish()
 }
 
 #[derive(Debug, Clone, Default)]

@@ -89,7 +89,7 @@ fn resolve_license_file(config: &Config, root: &Path) -> Result<Option<PathBuf>>
     };
     let value = value.trim();
     if value.is_empty() {
-        bail!("components.license.license-file must not be empty");
+        bail!("components.license.license-file is required");
     }
     let source = resolve_path(root, Path::new(value));
     if !source.is_file() {

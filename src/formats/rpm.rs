@@ -14,6 +14,7 @@ use crate::formats::{Format, Host};
 use crate::linux::install::FileRole;
 use crate::linux::{install as linux_install, staging};
 use crate::pipeline::{self, BuildContext};
+use crate::validation::Validation;
 
 const RPMBUILD: Dependency = Dependency::tool_with_message(
     "rpmbuild",
@@ -53,18 +54,24 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
-    util::validate_metadata_field(
+    let mut validation = Validation::new();
+    validation.check(util::validate_required_field(
         "description-short",
         config.description_short(),
-        true,
         SPEC.name,
-    )?;
-    if config.description_long().is_none() {
-        bail!("description-long is required for rpm builds");
-    }
-    util::validate_metadata_field("license-name", config.license_name(), true, SPEC.name)?;
-    util::validate_metadata_field("publisher", config.publisher(), false, SPEC.name)?;
-    config.formats.rpm.validate()
+    ));
+    validation.check(util::validate_required_field(
+        "description-long",
+        config.description_long(),
+        SPEC.name,
+    ));
+    validation.check(util::validate_required_field(
+        "license-name",
+        config.license_name(),
+        SPEC.name,
+    ));
+    validation.check(config.formats.rpm.validate());
+    validation.finish()
 }
 
 pub(crate) fn package_name(name: &str) -> Result<String> {

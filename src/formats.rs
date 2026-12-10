@@ -10,6 +10,7 @@ use crate::config::BreadboxConfig;
 use crate::dependencies::{CARGO, Dependency};
 use crate::install::InstallTarget;
 use crate::pipeline::BuildContext;
+use crate::validation::Validation;
 
 mod appimage;
 mod deb;
@@ -150,18 +151,19 @@ pub(crate) fn validate_config(
     formats: &[Format],
     root: &Path,
 ) -> Result<()> {
+    let mut validation = Validation::new();
     for format in formats {
         if let Some(validate_config) = format.validate_config {
-            validate_config(config, root)?;
+            validation.check(validate_config(config, root));
         }
     }
     if has_linux_package(formats) {
-        crate::linux::config::validate(config, root)?;
+        validation.check(crate::linux::config::validate(config, root));
     }
     if has_windows_package(formats) {
-        crate::windows::config::validate(config, root)?;
+        validation.check(crate::windows::config::validate(config, root));
     }
-    Ok(())
+    validation.finish()
 }
 
 pub(crate) fn has_linux_package(formats: &[Format]) -> bool {

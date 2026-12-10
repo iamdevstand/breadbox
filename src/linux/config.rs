@@ -7,6 +7,7 @@ use serde::Deserialize;
 use crate::config::BreadboxConfig;
 use crate::linux::desktop::{self, DesktopValue};
 use crate::project::resolve_path;
+use crate::validation::Validation;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -35,10 +36,11 @@ pub struct ResolvedIcon {
 }
 
 pub fn validate(config: &BreadboxConfig, root: &Path) -> Result<()> {
-    desktop::validate_config(&config.linux.desktop)?;
-    config.linux.identifier()?;
-    config.linux.resolved_icons(root)?;
-    Ok(())
+    let mut validation = Validation::new();
+    validation.check(desktop::validate_config(&config.linux.desktop));
+    validation.check(config.linux.identifier().map(|_| ()));
+    validation.check(config.linux.validate_icons(root));
+    validation.finish()
 }
 
 impl LinuxConfig {
@@ -56,20 +58,18 @@ impl LinuxConfig {
     }
 
     pub fn resolved_icons(&self, root: &Path) -> Result<Vec<ResolvedIcon>> {
-        let mut icons = Vec::new();
+        self.icons
+            .iter()
+            .map(|(size, value)| resolve_icon(root, size, value))
+            .collect()
+    }
+
+    fn validate_icons(&self, root: &Path) -> Result<()> {
+        let mut validation = Validation::new();
         for (size, value) in &self.icons {
-            let extension = validate_icon_size(size, value)?;
-            let source = resolve_path(root, value);
-            if !source.is_file() {
-                bail!("linux.icons.{size} does not exist: {}", source.display());
-            }
-            icons.push(ResolvedIcon {
-                size: size.clone(),
-                source,
-                extension,
-            });
+            validation.check(resolve_icon(root, size, value).map(|_| ()));
         }
-        Ok(icons)
+        validation.finish()
     }
 
     pub fn preferred_icon(icons: &[ResolvedIcon]) -> Option<&ResolvedIcon> {
@@ -82,6 +82,19 @@ impl LinuxConfig {
             .max_by_key(|(area, _)| *area)
             .map(|(_, icon)| icon)
     }
+}
+
+fn resolve_icon(root: &Path, size: &str, value: &str) -> Result<ResolvedIcon> {
+    let extension = validate_icon_size(size, value)?;
+    let source = resolve_path(root, value);
+    if !source.is_file() {
+        bail!("linux.icons.{size} does not exist: {}", source.display());
+    }
+    Ok(ResolvedIcon {
+        size: size.to_string(),
+        source,
+        extension,
+    })
 }
 
 fn validate_icon_size(size: &str, value: &str) -> Result<&'static str> {
@@ -119,5 +132,5 @@ fn icon_area(size: &str) -> Option<u64> {
 fn require_value<'a>(input: Option<&'a str>, label: &str) -> Result<&'a str> {
     input
         .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| anyhow!("missing required config field: {label}"))
+        .ok_or_else(|| anyhow!("{label} is required"))
 }

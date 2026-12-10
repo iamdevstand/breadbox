@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::arch::Arch;
@@ -17,6 +17,7 @@ use crate::linux::install::FileRole;
 use crate::linux::{install as linux_install, staging};
 use crate::output;
 use crate::pipeline::{self, BuildContext};
+use crate::validation::Validation;
 
 const MAKEPKG: Dependency = Dependency::tool_with_message(
     "makepkg",
@@ -71,19 +72,29 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
-    util::validate_metadata_field(
+    let mut validation = Validation::new();
+    validation.check(util::validate_required_field(
         "description-short",
         config.description_short(),
-        true,
         SPEC.name,
-    )?;
-    util::validate_metadata_field("license-name", config.license_name(), true, SPEC.name)?;
-    util::validate_metadata_field("publisher", config.publisher(), true, SPEC.name)?;
-    config.formats.pkg.validate()?;
+    ));
+    validation.check(util::validate_required_field(
+        "license-name",
+        config.license_name(),
+        SPEC.name,
+    ));
+    validation.check(util::validate_required_field(
+        "publisher",
+        config.publisher(),
+        SPEC.name,
+    ));
+    validation.check(config.formats.pkg.validate());
     if config.formats.pkg.namcap && config.homepage().is_none() {
-        bail!("homepage is required for pkg builds when namcap is enabled");
+        validation.push(anyhow!(
+            "homepage is required for pkg builds when namcap is enabled"
+        ));
     }
-    Ok(())
+    validation.finish()
 }
 
 fn config_dependencies(formats: &FormatsConfig) -> &'static [Dependency] {

@@ -14,6 +14,7 @@ use crate::install::InstallConfig;
 use crate::linux::config::LinuxConfig;
 use crate::project::ProjectSnapshot;
 use crate::test_gate::TestConfig;
+use crate::validation::Validation;
 use crate::windows::config::WindowsConfig;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -70,12 +71,17 @@ impl BreadboxConfig {
     }
 
     pub fn validate(&self, formats: &[Format], root: &Path) -> Result<()> {
-        validate_single_line("homepage", self.homepage())?;
-        validate_single_line("description-short", self.description_short())?;
-        validate_single_line("license-name", self.license_name())?;
-        validate_single_line("publisher", self.publisher())?;
-        crate::components::validate(self, root, formats)?;
-        crate::formats::validate_config(self, formats, root)
+        let mut validation = Validation::new();
+        validation.check(validate_single_line("homepage", self.homepage()));
+        validation.check(validate_single_line(
+            "description-short",
+            self.description_short(),
+        ));
+        validation.check(validate_single_line("license-name", self.license_name()));
+        validation.check(validate_single_line("publisher", self.publisher()));
+        validation.check(crate::components::validate(self, root, formats));
+        validation.check(crate::formats::validate_config(self, formats, root));
+        validation.finish()
     }
 }
 

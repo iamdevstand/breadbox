@@ -18,6 +18,7 @@ use crate::linux::install::FileRole;
 use crate::linux::{install as linux_install, staging};
 use crate::output;
 use crate::pipeline::{self, BuildContext};
+use crate::validation::Validation;
 
 const DPKG_SHLIBDEPS: Dependency =
     Dependency::tool_with_message("dpkg-shlibdeps", "Install dpkg-dev on a dpkg-based system");
@@ -46,21 +47,16 @@ impl Default for Config {
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        util::validate_dependency_clauses(
+        let mut validation = Validation::new();
+        validation.check(util::validate_dependency_clauses(
             &self.extra_depends,
             "formats.deb.extra-depends",
             util::DependencyClausePolicy::NewlinesOnly,
-        )?;
-        util::validate_metadata_field(
-            "formats.deb.section",
-            self.section.as_deref(),
-            false,
-            SPEC.name,
-        )?;
+        ));
         if let Some(section) = self.section() {
-            validate_section(section)?;
+            validation.check(validate_section(section));
         }
-        Ok(())
+        validation.finish()
     }
 
     fn extra_depends(&self) -> Vec<&str> {
@@ -88,17 +84,24 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
-    util::validate_metadata_field(
+    let mut validation = Validation::new();
+    validation.check(util::validate_required_field(
         "description-short",
         config.description_short(),
-        true,
         SPEC.name,
-    )?;
-    if config.description_long().is_none() {
-        bail!("description-long is required for deb builds");
-    }
-    util::validate_metadata_field("publisher", config.publisher(), true, SPEC.name)?;
-    config.formats.deb.validate()
+    ));
+    validation.check(util::validate_required_field(
+        "description-long",
+        config.description_long(),
+        SPEC.name,
+    ));
+    validation.check(util::validate_required_field(
+        "publisher",
+        config.publisher(),
+        SPEC.name,
+    ));
+    validation.check(config.formats.deb.validate());
+    validation.finish()
 }
 
 fn config_dependencies(formats: &FormatsConfig) -> &'static [Dependency] {

@@ -14,6 +14,7 @@ mod pipeline;
 mod project;
 mod report;
 mod test_gate;
+mod validation;
 mod windows;
 
 fn main() {

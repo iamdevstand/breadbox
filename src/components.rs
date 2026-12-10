@@ -12,6 +12,7 @@ use crate::formats::Format;
 use crate::linux::desktop::DesktopEntries;
 use crate::linux::staging::StagedInstallFile;
 use crate::pipeline::BuildContext;
+use crate::validation::Validation;
 
 static COMPONENTS: &[Component] = &[browser_registration::SPEC, license::SPEC];
 
@@ -77,12 +78,13 @@ fn enabled_components<'a>(
 }
 
 pub(crate) fn validate(config: &BreadboxConfig, root: &Path, formats: &[Format]) -> Result<()> {
+    let mut validation = Validation::new();
     for component in enabled_components(&config.components, formats) {
         if let Some(validate) = component.validate {
-            validate(config, root, formats)?;
+            validation.check(validate(config, root, formats));
         }
     }
-    Ok(())
+    validation.finish()
 }
 
 pub(crate) fn prepare(config: &BuildConfig, temp: &Path) -> Result<()> {

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::arch::Arch;
@@ -15,6 +15,7 @@ use crate::linux::install;
 use crate::linux::staging;
 use crate::output;
 use crate::pipeline::{self, BuildContext};
+use crate::validation::Validation;
 
 const WGET: Dependency = Dependency::tool_with_message("wget", "Install wget");
 const SHA256SUM: Dependency = Dependency::tool_with_message("sha256sum", "Install coreutils");
@@ -37,18 +38,50 @@ pub(crate) const SPEC: Format = Format {
 };
 
 fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
-    let icons = config.linux.resolved_icons(root)?;
-    if icons.is_empty() {
-        bail!("appimage requires at least one linux.icons entry");
+    let mut validation = Validation::new();
+
+    let desktop = linux::desktop::validate_config(&config.linux.desktop);
+    let desktop_valid = desktop.is_ok();
+    validation.check(desktop);
+
+    let icons = match config.linux.resolved_icons(root) {
+        Ok(icons) => Some(icons),
+        Err(error) => {
+            validation.push(error);
+            None
+        }
+    };
+    let preferred = if let Some(icons) = &icons {
+        if icons.is_empty() {
+            validation.push(anyhow!("appimage requires at least one linux.icons entry"));
+            None
+        } else {
+            linux::config::LinuxConfig::preferred_icon(icons)
+        }
+    } else {
+        None
+    };
+
+    if desktop_valid && let Some(preferred) = preferred {
+        match linux::desktop::configured_icon(config) {
+            Ok(Some(icon)) => {
+                let icon = icon.trim();
+                if icon.is_empty() {
+                    validation.push(anyhow!(
+                        "desktop entry must contain a non-empty Icon value for appimage builds"
+                    ));
+                } else {
+                    validation.check(root_icon_filename(icon, preferred.extension).map(|_| ()));
+                }
+            }
+            Ok(None) => validation.push(anyhow!(
+                "desktop entry must contain a non-empty Icon value for appimage builds"
+            )),
+            Err(error) => validation.push(error),
+        }
     }
-    let preferred = linux::config::LinuxConfig::preferred_icon(&icons)
-        .context("appimage requires a usable linux.icons entry")?;
-    let icon = linux::desktop::configured_icon(config)?
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .context("desktop entry must contain a non-empty Icon value for appimage builds")?;
-    root_icon_filename(&icon, preferred.extension)?;
-    Ok(())
+
+    validation.finish()
 }
 
 fn build_appimage(context: &BuildContext) -> Result<PathBuf> {

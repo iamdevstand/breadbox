@@ -1,4 +1,6 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
+
+use crate::validation::Validation;
 
 pub(super) fn normalized_list(entries: &[String]) -> Vec<&str> {
     entries
@@ -20,6 +22,7 @@ pub(super) fn validate_dependency_clauses(
     config_key: &str,
     policy: DependencyClausePolicy,
 ) -> Result<()> {
+    let mut validation = Validation::new();
     for clause in normalized_list(clauses) {
         match policy {
             DependencyClausePolicy::NewlinesOnly => {
@@ -27,41 +30,30 @@ pub(super) fn validate_dependency_clauses(
                     .chars()
                     .any(|character| matches!(character, '\n' | '\r'))
                 {
-                    bail!("{config_key} must not contain newlines");
+                    validation.push(anyhow!("{config_key} must not contain newlines"));
                 }
             }
             DependencyClausePolicy::AllowedChars(is_allowed) => {
                 if clause.chars().any(|character| !is_allowed(character)) {
-                    bail!("{config_key} contains an invalid dependency clause: '{clause}'");
+                    validation.push(anyhow!(
+                        "{config_key} contains an invalid dependency clause: '{clause}'"
+                    ));
                 }
             }
         }
     }
-    Ok(())
+    validation.finish()
 }
 
-pub(super) fn validate_metadata_field(
+pub(super) fn validate_required_field(
     field_name: &str,
     field_value: Option<&str>,
-    required: bool,
     format_name: &str,
 ) -> Result<()> {
     match field_value {
-        Some(field_value) => {
-            if field_value
-                .chars()
-                .any(|character| matches!(character, '\n' | '\r'))
-            {
-                bail!("{field_name} must not contain newlines in {format_name} builds");
-            }
-            if required && field_value.trim().is_empty() {
-                bail!("{field_name} is required for {format_name} builds");
-            }
-        }
-        None if required => bail!("{field_name} is required for {format_name} builds"),
-        None => {}
+        Some(value) if !value.trim().is_empty() => Ok(()),
+        _ => bail!("{field_name} is required for {format_name} builds"),
     }
-    Ok(())
 }
 
 pub(super) fn sanitize_package_name(
