@@ -81,25 +81,6 @@ impl PathArgs {
     }
 }
 
-#[derive(ClapArgs, Debug, Clone, Default)]
-pub struct InitPathArgs {
-    #[command(flatten)]
-    pub(crate) project: ProjectRootArgs,
-
-    #[command(flatten)]
-    pub(crate) config: ConfigArgs,
-}
-
-impl InitPathArgs {
-    pub(crate) fn project_root(&self) -> Option<&Path> {
-        self.project.project_root.as_deref()
-    }
-
-    pub(crate) fn config_path(&self) -> Option<&Path> {
-        self.config.config_path.as_deref()
-    }
-}
-
 #[derive(ClapArgs, Debug, Clone)]
 pub(crate) struct OutputArgs {
     #[arg(

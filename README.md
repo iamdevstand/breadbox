@@ -64,7 +64,7 @@ breadbox doctor --format raw
 breadbox build --format raw
 ```
 
-`breadbox init` writes an empty `breadbox.toml` when none exists. Use `--force-config` to replace an existing file. Fill in the required fields before building. `breadbox build --format raw` writes a binary-only artifact to `dist/` by default.
+`breadbox init` reads `Cargo.toml` and writes a starter `breadbox.toml` using manifest interpolation. It fills package metadata when Cargo provides it and lists missing Cargo fields in comments. Existing configs are left unchanged. Use `--force-config` to replace one. `breadbox build --format raw` writes a binary-only artifact to `dist/` by default.
 
 `breadbox build` passes `--locked` to Cargo by default. Use `--no-locked` when the build needs to update `Cargo.lock`, for example after changing dependencies.
 
