@@ -4,7 +4,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::project::ProjectSnapshot;
 
-const NAMESPACE_PREFIXES: [&str; 3] = ["config:", "manifest:", "build:"];
+const NAMESPACE_PREFIXES: [&str; 4] = ["config:", "manifest:", "build:", "var:"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Conversion {
@@ -58,12 +58,33 @@ pub(crate) fn expand(
     snapshot: Option<&ProjectSnapshot>,
     root_label: &str,
 ) -> Result<()> {
+    validate_variables(root)?;
     let context = ExpansionContext {
         raw: root.clone(),
         snapshot,
     };
+    remove_variables(root);
     let mut visiting = Vec::new();
     expand_value(root, root_label, &context, &mut visiting)
+}
+
+fn remove_variables(root: &mut toml::Value) {
+    if let toml::Value::Table(table) = root {
+        table.remove("variables");
+    }
+}
+
+fn validate_variables(root: &toml::Value) -> Result<()> {
+    let toml::Value::Table(table) = root else {
+        return Ok(());
+    };
+    if table
+        .get("variables")
+        .is_some_and(|variables| !variables.is_table())
+    {
+        bail!("'variables' must be a table");
+    }
+    Ok(())
 }
 
 fn expand_value(
@@ -232,6 +253,7 @@ fn resolve_token_value(
         "config" => resolve_config(key, context, visiting),
         "manifest" => resolve_manifest(key, context),
         "build" => resolve_build(key, context),
+        "var" => resolve_variable(key, context, visiting),
         _ => bail!("unknown interpolation namespace '{namespace}'"),
     }?;
 
@@ -246,6 +268,9 @@ fn resolve_config(
     context: &ExpansionContext,
     visiting: &mut Vec<String>,
 ) -> Result<toml::Value> {
+    if key == "variables" || key.starts_with("variables.") {
+        bail!("cannot reference 'variables' through the config namespace. Use the 'var' namespace");
+    }
     let full = format!("config:{key}");
     if visiting.iter().any(|entry| entry == &full) {
         bail!("interpolation cycle: {} -> {}", visiting.join(" -> "), full);
@@ -259,25 +284,50 @@ fn resolve_config(
     result
 }
 
+fn resolve_variable(
+    key: &str,
+    context: &ExpansionContext,
+    visiting: &mut Vec<String>,
+) -> Result<toml::Value> {
+    let full = format!("var:{key}");
+    if visiting.iter().any(|entry| entry == &full) {
+        bail!("interpolation cycle: {} -> {}", visiting.join(" -> "), full);
+    }
+
+    let variables = context
+        .raw
+        .get("variables")
+        .ok_or_else(|| anyhow!("unknown variable '{key}'"))?;
+    let mut value = lookup_path(variables, key, "variable")?.clone();
+    visiting.push(full);
+    let result = expand_value(&mut value, &format!("var:{key}"), context, visiting).map(|()| value);
+    visiting.pop();
+    result
+}
+
 fn lookup_config<'a>(root: &'a toml::Value, key: &str) -> Result<&'a toml::Value> {
+    lookup_path(root, key, "config key")
+}
+
+fn lookup_path<'a>(root: &'a toml::Value, key: &str, label: &str) -> Result<&'a toml::Value> {
     let mut current = root;
     for segment in key.split('.') {
         if segment.is_empty() {
-            bail!("invalid config key '{key}'");
+            bail!("invalid {label} '{key}'");
         }
         current = match current {
             toml::Value::Table(table) => table
                 .get(segment)
-                .ok_or_else(|| anyhow!("unknown config key '{key}'"))?,
+                .ok_or_else(|| anyhow!("unknown {label} '{key}'"))?,
             toml::Value::Array(items) => {
                 let index = segment.parse::<usize>().map_err(|_| {
-                    anyhow!("config key '{key}' has non-numeric array segment '{segment}'")
+                    anyhow!("{label} '{key}' has non-numeric array segment '{segment}'")
                 })?;
                 items
                     .get(index)
-                    .ok_or_else(|| anyhow!("config key '{key}' index '{index}' is out of range"))?
+                    .ok_or_else(|| anyhow!("{label} '{key}' index '{index}' is out of range"))?
             }
-            _ => bail!("config key '{key}' does not lead to a table or array"),
+            _ => bail!("{label} '{key}' does not lead to a table or array"),
         };
     }
     Ok(current)
@@ -822,6 +872,179 @@ extra-requires = ["${config:formats.deb.extra-depends.0}"]
             error.contains("interpolation cycle"),
             "unexpected error: {error}"
         );
+    }
+
+    #[test]
+    fn variables_expand_globally() {
+        let root = expand_toml(
+            r#"
+publisher = "Built by ${var:company}"
+description-short = "${var:tagline}"
+
+[variables]
+company = "Devstand"
+app = "${manifest:package-name}"
+tagline = "${var:app} ${manifest:version} link manager"
+"#,
+            Some(&snapshot()),
+        )
+        .unwrap();
+
+        assert!(root.get("variables").is_none());
+        let config: crate::config::BreadboxConfig = root.try_into().unwrap();
+        assert_eq!(config.publisher(), Some("Built by Devstand"));
+        assert_eq!(config.description_short(), Some("demo 1.2.3 link manager"));
+    }
+
+    #[test]
+    fn variable_tokens_preserve_types() {
+        let root = expand_toml(
+            r#"
+[variables]
+integer = 42
+boolean = true
+list = ["a", "b"]
+
+[outputs]
+integer = "${var:integer|int}"
+boolean = "${var:boolean|bool}"
+list = "${var:list}"
+text = "${var:integer|str}"
+"#,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(
+            get(&root, &["outputs", "integer"]),
+            &toml::Value::Integer(42)
+        );
+        assert_eq!(
+            get(&root, &["outputs", "boolean"]),
+            &toml::Value::Boolean(true)
+        );
+        assert_eq!(
+            get(&root, &["outputs", "list"]),
+            &array(&[string("a"), string("b")])
+        );
+        assert_eq!(get(&root, &["outputs", "text"]), &string("42"));
+    }
+
+    #[test]
+    fn variable_cycles_error() {
+        let mut root = parse(
+            r#"
+[variables]
+a = "${var:b}"
+b = "${var:a}"
+
+[outputs]
+value = "${var:a}"
+"#,
+        );
+        let error = format!("{:#}", expand(&mut root, None, "test.toml").unwrap_err());
+        assert!(
+            error.contains("interpolation cycle"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn unknown_variable_errors() {
+        let error = format!(
+            "{:#}",
+            expand_toml(
+                r#"
+[variables]
+known = "x"
+
+[outputs]
+value = "${var:missing}"
+"#,
+                None,
+            )
+            .unwrap_err()
+        );
+        assert!(
+            error.contains("unknown variable 'missing'"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn invalid_variables_are_rejected() {
+        let error = format!(
+            "{:#}",
+            expand_toml("variables = \"bad\"", None).unwrap_err()
+        );
+        assert!(
+            error.contains("'variables' must be a table"),
+            "unexpected error: {error}"
+        );
+
+        let error = format!(
+            "{:#}",
+            expand_toml(
+                r#"
+[variables]
+name = "breadbox"
+
+[outputs]
+value = "${config:variables.name}"
+"#,
+                None,
+            )
+            .unwrap_err()
+        );
+        assert!(
+            error.contains("cannot reference 'variables'"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn variables_expand_lazily() {
+        let root = expand_toml(
+            r#"
+publisher = "ok"
+
+[variables]
+unused = "${config:formats.deb.shlibdeps}"
+"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(get(&root, &["publisher"]), &string("ok"));
+
+        let error = format!(
+            "{:#}",
+            expand_toml(
+                r#"
+publisher = "${var:broken}"
+
+[variables]
+broken = "${config:formats.deb.shlibdeps}"
+"#,
+                None,
+            )
+            .unwrap_err()
+        );
+        assert!(
+            error.contains("unknown config key 'formats.deb.shlibdeps'"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn namespace_prefixes_have_resolvers() {
+        for prefix in NAMESPACE_PREFIXES {
+            let input = format!("value = \"${{{prefix}missing}}\"");
+            let error = format!("{:#}", expand_toml(&input, Some(&snapshot())).unwrap_err());
+            assert!(
+                !error.contains("unknown interpolation namespace"),
+                "missing resolver for '{prefix}': {error}"
+            );
+        }
     }
 
     #[test]
