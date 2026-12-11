@@ -33,6 +33,9 @@ clap = { version = "4", default-features = false, features = [
 clap_complete = "4"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 
+[dev-dependencies]
+tempfile = "3"
+
 [profile.release]
 opt-level = "s"
 panic = "abort"

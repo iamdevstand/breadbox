@@ -143,7 +143,61 @@ fn require_value<'a>(input: Option<&'a str>, label: &str) -> Result<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::LinuxConfig;
+    use std::collections::BTreeMap;
+    use std::num::NonZeroU32;
+    use std::path::PathBuf;
+
+    use super::{LinuxConfig, ResolvedIcon, icon_area, validate_icon_size};
+
+    fn icon(size: &str) -> ResolvedIcon {
+        ResolvedIcon {
+            size: size.to_string(),
+            source: PathBuf::from("/icons/icon"),
+            extension: if size == "scalable" { "svg" } else { "png" },
+        }
+    }
+
+    #[test]
+    fn identifier_trims_and_accepts_safe_components() {
+        for value in ["com.example.demo", "my_app-2", " App_1 "] {
+            let config = LinuxConfig {
+                identifier: Some(value.to_string()),
+                ..LinuxConfig::default()
+            };
+            assert_eq!(config.identifier().unwrap(), value.trim());
+        }
+    }
+
+    #[test]
+    fn identifier_rejects_missing_and_unsafe_components() {
+        for value in ["", " ", "   "] {
+            let config = LinuxConfig {
+                identifier: Some(value.to_string()),
+                ..LinuxConfig::default()
+            };
+            assert_eq!(
+                config.identifier().unwrap_err().to_string(),
+                "linux.identifier is required"
+            );
+        }
+
+        let config = LinuxConfig::default();
+        assert_eq!(
+            config.identifier().unwrap_err().to_string(),
+            "linux.identifier is required"
+        );
+
+        for value in [".", "..", "com/example", "com example", "com:example"] {
+            let config = LinuxConfig {
+                identifier: Some(value.to_string()),
+                ..LinuxConfig::default()
+            };
+            assert_eq!(
+                config.identifier().unwrap_err().to_string(),
+                "linux.identifier must be a single safe filename component"
+            );
+        }
+    }
 
     #[test]
     fn zero_epoch_is_unset() {
@@ -152,5 +206,166 @@ mod tests {
             ..LinuxConfig::default()
         };
         assert_eq!(config.epoch(), None);
+    }
+
+    #[test]
+    fn nonzero_epoch_is_returned() {
+        let config = LinuxConfig {
+            epoch: Some(2),
+            ..LinuxConfig::default()
+        };
+        assert_eq!(config.epoch(), NonZeroU32::new(2));
+    }
+
+    #[test]
+    fn validates_icon_sizes_and_extensions() {
+        assert_eq!(
+            validate_icon_size("scalable", "/icons/icon.svg").unwrap(),
+            "svg"
+        );
+        assert_eq!(
+            validate_icon_size("scalable", "/icons/icon.SVG").unwrap(),
+            "svg"
+        );
+        assert_eq!(
+            validate_icon_size("64x64", "/icons/icon.PNG").unwrap(),
+            "png"
+        );
+        assert_eq!(
+            validate_icon_size("64x64", "/icons/icon.xpm").unwrap(),
+            "xpm"
+        );
+
+        for (size, value, expected) in [
+            (
+                "scalable",
+                "/icons/icon.png",
+                "linux.icons.scalable must be an .svg file",
+            ),
+            (
+                "64",
+                "/icons/icon.png",
+                "linux.icons key '64' must be 'scalable' or 'WxH'",
+            ),
+            (
+                "64x",
+                "/icons/icon.png",
+                "linux.icons key '64x' must be 'scalable' or 'WxH'",
+            ),
+            (
+                "x64",
+                "/icons/icon.png",
+                "linux.icons key 'x64' must be 'scalable' or 'WxH'",
+            ),
+            (
+                "64X64",
+                "/icons/icon.png",
+                "linux.icons key '64X64' must be 'scalable' or 'WxH'",
+            ),
+            (
+                "64x64",
+                "/icons/icon.gif",
+                "linux.icons.64x64 must be a .png or .xpm file",
+            ),
+            (
+                "64x64",
+                "/icons/icon",
+                "linux.icons.64x64 must be a .png or .xpm file",
+            ),
+        ] {
+            let error = validate_icon_size(size, value).unwrap_err().to_string();
+            assert!(
+                error.contains(expected),
+                "unexpected error for {size}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn icon_area_parses_dimensions() {
+        assert_eq!(icon_area("16x16"), Some(256));
+        assert_eq!(icon_area("128x64"), Some(8192));
+
+        for size in ["", "64", "64x", "x64", "64X64", "64x64x", "scalable"] {
+            assert_eq!(icon_area(size), None, "unexpected area for '{size}'");
+        }
+    }
+
+    #[test]
+    fn preferred_icon_prefers_scalable() {
+        let icons = [icon("16x16"), icon("scalable"), icon("128x128")];
+
+        assert_eq!(
+            LinuxConfig::preferred_icon(&icons).unwrap().size,
+            "scalable"
+        );
+    }
+
+    #[test]
+    fn preferred_icon_selects_largest_area() {
+        let icons = [
+            icon("16x16"),
+            icon("64x64"),
+            icon("128x64"),
+            icon("invalid"),
+        ];
+
+        assert_eq!(LinuxConfig::preferred_icon(&icons).unwrap().size, "128x64");
+    }
+
+    #[test]
+    fn preferred_icon_ignores_invalid_or_empty() {
+        assert!(LinuxConfig::preferred_icon(&[]).is_none());
+        assert!(LinuxConfig::preferred_icon(&[icon("invalid")]).is_none());
+
+        let icons = [icon("invalid"), icon("32x32")];
+        assert_eq!(LinuxConfig::preferred_icon(&icons).unwrap().size, "32x32");
+    }
+
+    #[test]
+    fn resolves_existing_icons() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("icon.png"), b"png").unwrap();
+        std::fs::write(temp.path().join("icon.svg"), b"svg").unwrap();
+
+        let config = LinuxConfig {
+            icons: BTreeMap::from([
+                ("64x64".to_string(), "icon.png".to_string()),
+                ("scalable".to_string(), "icon.svg".to_string()),
+            ]),
+            ..LinuxConfig::default()
+        };
+
+        let resolved = config.resolved_icons(temp.path()).unwrap();
+
+        let png = resolved.iter().find(|icon| icon.size == "64x64").unwrap();
+        assert_eq!(png.extension, "png");
+        assert_eq!(png.source, temp.path().join("icon.png"));
+
+        let svg = resolved
+            .iter()
+            .find(|icon| icon.size == "scalable")
+            .unwrap();
+        assert_eq!(svg.extension, "svg");
+        assert_eq!(svg.source, temp.path().join("icon.svg"));
+    }
+
+    #[test]
+    fn validate_icons_reports_missing_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = LinuxConfig {
+            icons: BTreeMap::from([("64x64".to_string(), "missing.png".to_string())]),
+            ..LinuxConfig::default()
+        };
+
+        let error = config.validate_icons(temp.path()).unwrap_err().to_string();
+
+        assert_eq!(
+            error,
+            format!(
+                "linux.icons.64x64 does not exist: {}",
+                temp.path().join("missing.png").display()
+            )
+        );
     }
 }
