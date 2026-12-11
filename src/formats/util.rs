@@ -101,3 +101,172 @@ pub(super) fn sanitize_package_name(
     }
     Ok(sanitized)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::validation::Validation;
+
+    use super::{
+        DependencyClausePolicy, normalized_list, sanitize_package_name,
+        validate_dependency_clauses, validate_required_field, validate_required_fields,
+    };
+
+    fn list(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    fn allowed_clause_char(character: char) -> bool {
+        character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | '+')
+    }
+
+    fn allowed_name_char(character: char) -> bool {
+        matches!(character, '.' | '+' | '-')
+    }
+
+    #[test]
+    fn normalized_list_trims_and_drops_empty_entries() {
+        let entries = list(&[" alpha ", "", "  ", "beta", "alpha"]);
+
+        assert_eq!(normalized_list(&entries), ["alpha", "beta", "alpha"]);
+    }
+
+    #[test]
+    fn dependency_clauses_reject_newlines() {
+        assert!(
+            validate_dependency_clauses(
+                &list(&[" libc6 (>= 2.31) ", ""]),
+                "formats.rpm.extra-requires",
+                DependencyClausePolicy::NewlinesOnly,
+            )
+            .is_ok()
+        );
+
+        for clause in ["line\nbreak", "carriage\rreturn"] {
+            let error = validate_dependency_clauses(
+                &list(&["ok", clause]),
+                "formats.rpm.extra-requires",
+                DependencyClausePolicy::NewlinesOnly,
+            )
+            .unwrap_err()
+            .to_string();
+
+            assert_eq!(
+                error,
+                "formats.rpm.extra-requires must not contain newlines"
+            );
+        }
+    }
+
+    #[test]
+    fn dependency_clauses_enforce_allowed_characters() {
+        assert!(
+            validate_dependency_clauses(
+                &list(&["valid-clause.1", "  "]),
+                "formats.deb.extra-depends",
+                DependencyClausePolicy::AllowedChars(allowed_clause_char),
+            )
+            .is_ok()
+        );
+
+        let error = validate_dependency_clauses(
+            &list(&["bad clause", "worse/clause"]),
+            "formats.deb.extra-depends",
+            DependencyClausePolicy::AllowedChars(allowed_clause_char),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("configuration has 2 errors"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.contains("contains an invalid dependency clause: 'bad clause'"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.contains("contains an invalid dependency clause: 'worse/clause'"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn required_fields_reject_missing_and_blank_values() {
+        assert!(validate_required_field("summary", Some("Demo"), "rpm").is_ok());
+        assert!(validate_required_field("summary", Some("  "), "rpm").is_err());
+
+        let error = validate_required_field("publisher", None, "deb")
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "publisher is required for deb builds");
+    }
+
+    #[test]
+    fn required_fields_collect_all_missing_entries() {
+        let mut validation = Validation::new();
+        validate_required_fields(
+            &mut validation,
+            "rpm",
+            &[
+                ("description-short", Some("Summary")),
+                ("description-long", None),
+                ("license-name", Some(" ")),
+            ],
+        );
+
+        let error = validation.finish().unwrap_err().to_string();
+
+        assert_eq!(
+            error,
+            "configuration has 2 errors:\n  - description-long is required for rpm builds\n  - license-name is required for rpm builds"
+        );
+    }
+
+    #[test]
+    fn package_name_normalizes_case_and_underscores() {
+        assert_eq!(
+            sanitize_package_name("My_App.2", allowed_name_char, "invalid name", None).unwrap(),
+            "my-app.2"
+        );
+    }
+
+    #[test]
+    fn package_name_rejects_invalid_and_leading_characters() {
+        let error = sanitize_package_name("my app", allowed_name_char, "invalid name", None)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "invalid name");
+
+        for name in [".hidden", "-hidden", "_hidden", ""] {
+            let error = sanitize_package_name(name, allowed_name_char, "invalid name", None)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(error, "invalid name", "unexpected error for '{name}'");
+        }
+    }
+
+    #[test]
+    fn package_name_enforces_minimum_length() {
+        assert_eq!(
+            sanitize_package_name(
+                "ab",
+                allowed_name_char,
+                "invalid name",
+                Some((2, "name is too short"))
+            )
+            .unwrap(),
+            "ab"
+        );
+
+        let error = sanitize_package_name(
+            "a",
+            allowed_name_char,
+            "invalid name",
+            Some((2, "name is too short")),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(error, "name is too short");
+    }
+}
