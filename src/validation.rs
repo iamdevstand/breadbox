@@ -58,3 +58,70 @@ impl std::fmt::Display for ConfigErrors {
 }
 
 impl std::error::Error for ConfigErrors {}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::anyhow;
+
+    use super::Validation;
+
+    #[test]
+    fn finish_without_errors_is_ok() {
+        assert!(Validation::new().finish().is_ok());
+    }
+
+    #[test]
+    fn single_error_is_returned_unwrapped() {
+        let mut validation = Validation::new();
+        validation.push(anyhow!("first"));
+
+        let error = validation.finish().unwrap_err();
+
+        assert_eq!(error.to_string(), "first");
+    }
+
+    #[test]
+    fn collects_and_deduplicates_errors() {
+        let mut validation = Validation::new();
+        validation.push(anyhow!("first"));
+        validation.push(anyhow!("second"));
+        validation.push(anyhow!("first"));
+
+        let error = validation.finish().unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "configuration has 2 errors:\n  - first\n  - second"
+        );
+    }
+
+    #[test]
+    fn flattens_nested_config_errors() {
+        let mut nested = Validation::new();
+        nested.push(anyhow!("shared"));
+        nested.push(anyhow!("nested"));
+        let nested_error = nested.finish().unwrap_err();
+
+        let mut validation = Validation::new();
+        validation.push(anyhow!("shared"));
+        validation.push(nested_error);
+
+        let error = validation.finish().unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "configuration has 2 errors:\n  - shared\n  - nested"
+        );
+    }
+
+    #[test]
+    fn check_ignores_success_and_collects_failures() {
+        let mut validation = Validation::new();
+        validation.check(Ok(()));
+        validation.check(Err(anyhow!("checked")));
+
+        let error = validation.finish().unwrap_err();
+
+        assert_eq!(error.to_string(), "checked");
+    }
+}
