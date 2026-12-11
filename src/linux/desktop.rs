@@ -344,3 +344,285 @@ fn escape_list(values: &[String]) -> String {
         .join(";");
     format!("{joined};")
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{
+        DesktopEntries, DesktopValue, action_ids, configured_icon, escape_list, escape_scalar,
+        generated_entries, render, validate_action_id, validate_key, validate_value,
+        validate_values,
+    };
+
+    fn required_entries() -> DesktopEntries {
+        let mut entries = DesktopEntries::default();
+        entries.set_scalar("Name", "Demo").unwrap();
+        entries.set_scalar("Exec", "demo").unwrap();
+        entries.set_scalar("Type", "Application").unwrap();
+        entries
+    }
+
+    #[test]
+    fn validates_desktop_keys() {
+        for key in ["Name", "X-Custom-Key", "Name[de_DE]", "Comment[de-DE@euro]"] {
+            assert!(validate_key(key).is_ok(), "expected valid key: {key}");
+        }
+        for key in [
+            "",
+            "Name[",
+            "Name[]",
+            "bad key",
+            "Name[de DE]",
+            "Name[de_DE]x",
+        ] {
+            assert!(validate_key(key).is_err(), "expected invalid key: {key}");
+        }
+    }
+
+    #[test]
+    fn validates_desktop_action_ids() {
+        for id in ["new-window", "Action1", "a"] {
+            assert!(validate_action_id(id).is_ok(), "expected valid id: {id}");
+        }
+        for id in ["", "new_window", "new.window", "new window", "new/window"] {
+            assert!(validate_action_id(id).is_err(), "expected invalid id: {id}");
+        }
+    }
+
+    #[test]
+    fn validates_desktop_values() {
+        for value in ["plain", "line\nbreak", "tab\tvalue", "carriage\rreturn"] {
+            assert!(validate_value(value).is_ok(), "expected valid value");
+        }
+        for value in ["null\u{0}", "bell\u{7}", "escape\u{1b}"] {
+            assert!(validate_value(value).is_err(), "expected invalid value");
+        }
+    }
+
+    #[test]
+    fn escapes_scalar_desktop_values() {
+        assert_eq!(escape_scalar("C:\\Apps\nNext\r\t"), r"C:\\Apps\nNext\r\t");
+    }
+
+    #[test]
+    fn escapes_desktop_lists() {
+        assert_eq!(
+            escape_list(&[
+                "one".to_string(),
+                "two;three".to_string(),
+                "back\\slash".to_string()
+            ]),
+            r"one;two\;three;back\\slash;"
+        );
+    }
+
+    #[test]
+    fn list_entries_append_trim_and_deduplicate() {
+        let mut entries = DesktopEntries::default();
+        entries
+            .extend_list("Categories", [" Utility ", "Network", "Utility"])
+            .unwrap();
+        entries
+            .extend_list("Categories", ["Network", "Settings"])
+            .unwrap();
+
+        assert_eq!(
+            entries.values.get("Categories"),
+            Some(&DesktopValue::List(vec![
+                "Utility".to_string(),
+                "Network".to_string(),
+                "Settings".to_string()
+            ]))
+        );
+    }
+
+    #[test]
+    fn list_entries_reject_scalar_conflicts_and_empty_items() {
+        let mut entries = DesktopEntries::default();
+        entries.set_scalar("Name", "Demo").unwrap();
+        let error = entries
+            .extend_list("Name", ["Other"])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("must be a string"),
+            "unexpected error: {error}"
+        );
+
+        let mut entries = DesktopEntries::default();
+        let error = entries
+            .extend_list("Categories", ["Utility", " "])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("empty list item"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn validates_desktop_value_lists() {
+        let mut values = BTreeMap::new();
+        values.insert("Categories".to_string(), DesktopValue::List(Vec::new()));
+        let error = validate_values(&values).unwrap_err().to_string();
+        assert!(
+            error.contains("cannot be an empty list"),
+            "unexpected error: {error}"
+        );
+
+        let mut values = BTreeMap::new();
+        values.insert(
+            "Categories".to_string(),
+            DesktopValue::List(vec!["Utility".to_string(), " ".to_string()]),
+        );
+        let error = validate_values(&values).unwrap_err().to_string();
+        assert!(
+            error.contains("empty list item"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn renders_desktop_entries_and_actions() {
+        let mut entries = required_entries();
+        entries.extend_list("Actions", ["new-window"]).unwrap();
+        let mut action = DesktopEntries::default();
+        action.set_scalar("Name", "New Window").unwrap();
+        action.set_scalar("Exec", "demo --new").unwrap();
+        entries.actions.insert("new-window".to_string(), action);
+
+        assert_eq!(
+            render(&entries).unwrap(),
+            "[Desktop Entry]\nActions=new-window;\nExec=demo\nName=Demo\nType=Application\n\n[Desktop Action new-window]\nExec=demo --new\nName=New Window\n"
+        );
+    }
+
+    #[test]
+    fn render_requires_desktop_entry_fields() {
+        let mut entries = DesktopEntries::default();
+        let error = render(&entries).unwrap_err().to_string();
+        assert!(error.contains("missing Type"), "unexpected error: {error}");
+
+        entries.set_scalar("Type", "Application").unwrap();
+        let error = render(&entries).unwrap_err().to_string();
+        assert!(error.contains("missing Name"), "unexpected error: {error}");
+
+        entries.set_scalar("Name", "Demo").unwrap();
+        let error = render(&entries).unwrap_err().to_string();
+        assert!(error.contains("missing Exec"), "unexpected error: {error}");
+
+        entries.set_scalar("DBusActivatable", "true").unwrap();
+        assert!(render(&entries).is_ok());
+    }
+
+    #[test]
+    fn render_requires_application_type() {
+        let mut entries = required_entries();
+        entries.set_scalar("Type", "Link").unwrap();
+        let error = render(&entries).unwrap_err().to_string();
+        assert!(
+            error.contains("Type must be Application"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn render_requires_action_groups_and_listed_actions() {
+        let mut entries = required_entries();
+        entries.extend_list("Actions", ["new-window"]).unwrap();
+        let error = render(&entries).unwrap_err().to_string();
+        assert!(
+            error.contains("has no [linux.desktop.actions.new-window] table"),
+            "unexpected error: {error}"
+        );
+
+        let mut entries = required_entries();
+        let mut action = DesktopEntries::default();
+        action.set_scalar("Name", "Unused").unwrap();
+        action.set_scalar("Exec", "demo --unused").unwrap();
+        entries.actions.insert("unused".to_string(), action);
+        let error = render(&entries).unwrap_err().to_string();
+        assert!(
+            error.contains("is not listed in Actions"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn render_validates_action_fields() {
+        let mut entries = required_entries();
+        entries.extend_list("Actions", ["new-window"]).unwrap();
+        let mut action = DesktopEntries::default();
+        action.set_scalar("Exec", "demo --new").unwrap();
+        entries.actions.insert("new-window".to_string(), action);
+
+        let error = render(&entries).unwrap_err().to_string();
+        assert!(
+            error.contains("desktop action 'new-window' is missing Name"),
+            "unexpected error: {error}"
+        );
+
+        let action = entries.actions.get_mut("new-window").unwrap();
+        action.set_scalar("Name", "New Window").unwrap();
+        action.values.remove("Exec");
+
+        let error = render(&entries).unwrap_err().to_string();
+        assert!(
+            error.contains("desktop action 'new-window' is missing Exec"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn action_ids_split_scalar_values_and_reject_invalid_ids() {
+        let mut entries = DesktopEntries::default();
+        entries
+            .set_scalar("Actions", " new-window; new-window; other; ")
+            .unwrap();
+        assert_eq!(
+            action_ids(&entries).unwrap(),
+            vec!["new-window".to_string(), "other".to_string()]
+        );
+
+        let mut entries = DesktopEntries::default();
+        entries.set_scalar("Actions", "bad_id").unwrap();
+        assert!(action_ids(&entries).is_err());
+    }
+
+    #[test]
+    fn generated_entries_use_build_defaults() {
+        let entries = generated_entries(&crate::test::build_config()).unwrap();
+
+        assert_eq!(entries.scalar("Name").unwrap(), Some("Demo"));
+        assert_eq!(entries.scalar("Exec").unwrap(), Some("demo"));
+        assert_eq!(entries.scalar("Type").unwrap(), Some("Application"));
+        assert_eq!(entries.scalar("Comment").unwrap(), Some("Demo app"));
+        assert_eq!(entries.scalar("StartupWMClass").unwrap(), Some("demo"));
+        assert_eq!(entries.scalar("Icon").unwrap(), None);
+    }
+
+    #[test]
+    fn configured_icon_uses_identifier_and_allows_override() {
+        let mut config = crate::test::breadbox();
+        assert_eq!(configured_icon(&config).unwrap(), None);
+
+        config
+            .linux
+            .icons
+            .insert("64x64".to_string(), "icon.png".to_string());
+        assert_eq!(
+            configured_icon(&config).unwrap(),
+            Some("com.example.demo".to_string())
+        );
+
+        config.linux.desktop.entries.insert(
+            "Icon".to_string(),
+            DesktopValue::Scalar("custom".to_string()),
+        );
+        assert_eq!(
+            configured_icon(&config).unwrap(),
+            Some("custom".to_string())
+        );
+    }
+}
