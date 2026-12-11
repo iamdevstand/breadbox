@@ -75,17 +75,6 @@ impl InstallConfig {
             .flat_map(|format| format.install_targets)
             .map(|target| target.key())
             .collect::<BTreeSet<_>>();
-        if self.linux.is_some()
-            && !formats.iter().any(|format| {
-                format
-                    .install_targets
-                    .contains(&crate::linux::install::TARGET)
-            })
-        {
-            crate::output::warning(
-                "[install.linux] is unused because no selected format supports Linux install files",
-            );
-        }
         for target in self.targets.keys() {
             if !known.contains(target.as_str()) {
                 bail!("unknown [install.{target}] target");
