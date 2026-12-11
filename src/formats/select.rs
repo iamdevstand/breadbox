@@ -159,3 +159,172 @@ fn deduplicate(formats: &[Format]) -> Vec<Format> {
     }
     unique
 }
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use clap::builder::TypedValueParser;
+
+    use super::{
+        CliFormatParser, deduplicate, edit_distance, longest_common_subsequence,
+        resolve_cli_formats, suggestion, unknown_format_detail,
+    };
+    use crate::formats::{Format, host_supported_formats};
+
+    fn format(name: &str) -> Format {
+        name.parse().unwrap()
+    }
+
+    #[test]
+    fn suggestion_finds_close_candidates() {
+        let candidates = ["deb", "rpm", "raw"];
+
+        assert_eq!(suggestion("de", candidates), Some("deb"));
+        assert_eq!(suggestion("RPM", candidates), Some("rpm"));
+        assert_eq!(
+            suggestion("appimge", ["appimage", "deb", "rpm", "raw"]),
+            Some("appimage")
+        );
+        assert_eq!(suggestion("anoter", ["another"]), Some("another"));
+    }
+
+    #[test]
+    fn suggestion_rejects_distant_inputs() {
+        let candidates = ["deb", "rpm", "raw"];
+
+        assert_eq!(suggestion("zzz", candidates), None);
+        assert_eq!(suggestion("x", candidates), None);
+        assert_eq!(suggestion("", candidates), None);
+    }
+
+    #[test]
+    fn unknown_format_detail_adds_suggestions() {
+        assert_eq!(
+            unknown_format_detail("appimge", &[format("appimage"), format("raw")]),
+            "'appimge' (did you mean 'appimage'?)"
+        );
+        assert_eq!(unknown_format_detail("nope", &[format("deb")]), "'nope'");
+    }
+
+    #[test]
+    fn rawr_suggests_raw() {
+        assert_eq!(suggestion("rawr", ["deb", "rpm", "raw"]), Some("raw"));
+    }
+
+    #[test]
+    fn edit_distance_computes_levenshtein() {
+        assert_eq!(edit_distance("kitten", "sitting"), 3);
+        assert_eq!(edit_distance("", "abc"), 3);
+        assert_eq!(edit_distance("same", "same"), 0);
+    }
+
+    #[test]
+    fn longest_common_subsequence_counts_chars() {
+        assert_eq!(longest_common_subsequence("abcde", "ace"), 3);
+        assert_eq!(longest_common_subsequence("kitten", "sitting"), 4);
+        assert_eq!(longest_common_subsequence("", "abc"), 0);
+    }
+
+    #[test]
+    fn deduplicate_preserves_first_occurrence_order() {
+        let formats = [
+            format("raw"),
+            format("deb"),
+            format("raw"),
+            format("rpm"),
+            format("deb"),
+        ];
+
+        let names = deduplicate(&formats)
+            .iter()
+            .map(|format| format.name)
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, vec!["raw", "deb", "rpm"]);
+    }
+
+    #[test]
+    fn resolve_cli_formats_trims_and_deduplicates_any_host_formats() {
+        let formats = resolve_cli_formats(&[" raw ".to_string(), "raw".to_string()]).unwrap();
+        let names = formats.iter().map(|format| format.name).collect::<Vec<_>>();
+
+        assert_eq!(names, vec!["raw"]);
+    }
+
+    #[test]
+    fn resolve_cli_formats_rejects_unknown_formats() {
+        let error = resolve_cli_formats(&["not-a-format".to_string()])
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("unknown format(s): 'not-a-format'"));
+        assert!(error.contains("supported on this host:"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resolve_cli_formats_accepts_linux_formats() {
+        let formats =
+            resolve_cli_formats(&[" deb ".to_string(), "deb".to_string(), " raw ".to_string()])
+                .unwrap();
+        let names = formats.iter().map(|format| format.name).collect::<Vec<_>>();
+
+        assert_eq!(names, vec!["deb", "raw"]);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn resolve_cli_formats_reports_host_unsupported_formats() {
+        let error = resolve_cli_formats(&["deb".to_string()])
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains(&format!(
+            "format(s) not supported on host '{}': deb (requires linux)",
+            std::env::consts::OS
+        )));
+        assert!(error.contains("supported on this host:"));
+    }
+
+    #[test]
+    fn cli_possible_values_lists_host_supported_formats() {
+        let values = CliFormatParser
+            .possible_values()
+            .unwrap()
+            .collect::<Vec<_>>();
+        let names = values
+            .iter()
+            .map(|value| value.get_name())
+            .collect::<Vec<_>>();
+        let expected = host_supported_formats()
+            .iter()
+            .map(|format| format.name)
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn cli_format_parser_accepts_utf8_values() {
+        let command = clap::Command::new("test");
+        let value = CliFormatParser
+            .parse_ref(&command, None, OsStr::new("deb"))
+            .unwrap();
+
+        assert_eq!(value, "deb");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_format_parser_rejects_non_utf8_values() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let command = clap::Command::new("test");
+        let error = CliFormatParser
+            .parse_ref(&command, None, OsStr::from_bytes(b"\xff"))
+            .unwrap_err();
+
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+}
