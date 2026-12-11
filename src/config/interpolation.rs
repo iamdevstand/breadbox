@@ -507,44 +507,9 @@ fn push_dollars(output: &mut String, count: usize) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use crate::arch::Arch;
-    use crate::cargo_manifest::CargoManifest;
-    use crate::project::ResolvedPaths;
+    use crate::test;
 
     use super::*;
-
-    fn snapshot() -> ProjectSnapshot {
-        ProjectSnapshot {
-            paths: ResolvedPaths {
-                project_root: PathBuf::from("/project"),
-                manifest_path: PathBuf::from("/project/Cargo.toml"),
-                config_path: Some(PathBuf::from("/project/breadbox.toml")),
-            },
-            manifest: CargoManifest {
-                package_name: "demo".to_string(),
-                version: "1.2.3".to_string(),
-                description: Some("Demo app".to_string()),
-                homepage: Some("https://example.com".to_string()),
-                repository: Some("https://example.com/demo".to_string()),
-                documentation: Some("https://docs.example.com/demo".to_string()),
-                license: Some("MIT".to_string()),
-                authors: vec!["Alice".to_string(), "Bob".to_string()],
-                binary_name: "demo".to_string(),
-                binary_source: PathBuf::from("/project/src/main.rs"),
-                binary_required_features: vec!["feat-b".to_string(), "feat-a".to_string()],
-                default_run: Some("demo".to_string()),
-                default_features: vec!["default".to_string(), "gui".to_string()],
-                workspace_root: PathBuf::from("/project"),
-                target_directory: PathBuf::from("/project/target"),
-            },
-            arch: Arch::X86_64,
-            out_dir: PathBuf::from("/project/dist"),
-            profile: "release".to_string(),
-            binary_path: PathBuf::from("/project/target/release/demo"),
-        }
-    }
 
     fn parse(input: &str) -> toml::Value {
         toml::from_str(input).unwrap()
@@ -574,13 +539,13 @@ mod tests {
 
     #[test]
     fn exact_scalar_token_becomes_string() {
-        let root = expand_toml("value = \"${manifest:version}\"", Some(&snapshot())).unwrap();
+        let root = expand_toml("value = \"${manifest:version}\"", Some(&test::snapshot())).unwrap();
         assert_eq!(get(&root, &["value"]), &string("1.2.3"));
     }
 
     #[test]
     fn exact_list_token_stays_list() {
-        let root = expand_toml("value = \"${manifest:authors}\"", Some(&snapshot())).unwrap();
+        let root = expand_toml("value = \"${manifest:authors}\"", Some(&test::snapshot())).unwrap();
         assert_eq!(
             get(&root, &["value"]),
             &array(&[string("Alice"), string("Bob")])
@@ -589,7 +554,8 @@ mod tests {
 
     #[test]
     fn exact_list_element_token_becomes_string() {
-        let root = expand_toml("value = \"${manifest:authors.1}\"", Some(&snapshot())).unwrap();
+        let root =
+            expand_toml("value = \"${manifest:authors.1}\"", Some(&test::snapshot())).unwrap();
         assert_eq!(get(&root, &["value"]), &string("Bob"));
     }
 
@@ -597,7 +563,7 @@ mod tests {
     fn embedded_manifest_list_joins() {
         let root = expand_toml(
             "value = \"Authors: ${manifest:authors}\"",
-            Some(&snapshot()),
+            Some(&test::snapshot()),
         )
         .unwrap();
         assert_eq!(get(&root, &["value"]), &string("Authors: Alice, Bob"));
@@ -605,7 +571,11 @@ mod tests {
 
     #[test]
     fn string_conversion_joins_list() {
-        let root = expand_toml("value = \"${manifest:authors|str}\"", Some(&snapshot())).unwrap();
+        let root = expand_toml(
+            "value = \"${manifest:authors|str}\"",
+            Some(&test::snapshot()),
+        )
+        .unwrap();
         assert_eq!(get(&root, &["value"]), &string("Alice, Bob"));
     }
 
@@ -698,7 +668,10 @@ list-str = "${config:values.list|str}"
             "value = \"${manifest:description|bool}\"",
             "value = \"${manifest:authors|int}\"",
         ] {
-            let error = format!("{:#}", expand_toml(input, Some(&snapshot())).unwrap_err());
+            let error = format!(
+                "{:#}",
+                expand_toml(input, Some(&test::snapshot())).unwrap_err()
+            );
             assert!(
                 error.contains("cannot be converted"),
                 "unexpected error: {error}"
@@ -789,7 +762,7 @@ app-name = "${manifest:package-name}"
 [formats.deb]
 extra-depends = ["${config:app-name}"]
 "#,
-            Some(&snapshot()),
+            Some(&test::snapshot()),
         )
         .unwrap();
 
@@ -809,7 +782,7 @@ homepage = "${manifest:homepage}"
 [metadata]
 support-url = "${manifest:documentation}"
 "#,
-            Some(&snapshot()),
+            Some(&test::snapshot()),
         )
         .unwrap();
 
@@ -828,7 +801,7 @@ description-short = "${manifest:description}"
 license-name = "${manifest:license}"
 publisher = "Built by ${manifest:authors.0}"
 "#,
-            Some(&snapshot()),
+            Some(&test::snapshot()),
         )
         .unwrap();
 
@@ -886,7 +859,7 @@ company = "Devstand"
 app = "${manifest:package-name}"
 tagline = "${var:app} ${manifest:version} link manager"
 "#,
-            Some(&snapshot()),
+            Some(&test::snapshot()),
         )
         .unwrap();
 
@@ -1039,7 +1012,10 @@ broken = "${config:formats.deb.shlibdeps}"
     fn namespace_prefixes_have_resolvers() {
         for prefix in NAMESPACE_PREFIXES {
             let input = format!("value = \"${{{prefix}missing}}\"");
-            let error = format!("{:#}", expand_toml(&input, Some(&snapshot())).unwrap_err());
+            let error = format!(
+                "{:#}",
+                expand_toml(&input, Some(&test::snapshot())).unwrap_err()
+            );
             assert!(
                 !error.contains("unknown interpolation namespace"),
                 "missing resolver for '{prefix}': {error}"
@@ -1057,7 +1033,7 @@ double = "$$$${manifest:version}"
 plain = "cost $$ 5"
 mixed = "${manifest:version} $${manifest:version} $$${manifest:version}"
 "#,
-            Some(&snapshot()),
+            Some(&test::snapshot()),
         )
         .unwrap();
 
@@ -1073,7 +1049,7 @@ mixed = "${manifest:version} $${manifest:version} $$${manifest:version}"
 
     #[test]
     fn unterminated_token_errors() {
-        let error = expand_toml("value = \"${manifest:version\"", Some(&snapshot()))
+        let error = expand_toml("value = \"${manifest:version\"", Some(&test::snapshot()))
             .unwrap_err()
             .to_string();
         assert!(
@@ -1084,7 +1060,7 @@ mixed = "${manifest:version} $${manifest:version} $$${manifest:version}"
 
     #[test]
     fn escaped_unterminated_token_is_literal() {
-        let root = expand_toml("value = \"$${manifest:version\"", Some(&snapshot())).unwrap();
+        let root = expand_toml("value = \"$${manifest:version\"", Some(&test::snapshot())).unwrap();
         assert_eq!(get(&root, &["value"]), &string("${manifest:version"));
     }
 

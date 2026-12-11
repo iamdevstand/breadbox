@@ -367,14 +367,10 @@ fn pkg_arch(arch: Arch) -> &'static str {
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
-    use crate::arch::Arch;
     use crate::build_config::BuildConfig;
-    use crate::cargo_manifest::CargoManifest;
-    use crate::install::ResolvedInstall;
-    use crate::linux::staging::StagedPaths;
-    use crate::test_gate::TestMode;
+    use crate::test;
 
     use super::{pkg_artifact_name, pkg_version, pkgbuild};
 
@@ -397,12 +393,11 @@ mod tests {
 
     #[test]
     fn pkgbuild_includes_epoch() {
-        let config = build_config();
-        let staged = StagedPaths {
-            binary: PathBuf::new(),
-            desktop: PathBuf::new(),
-            files: Vec::new(),
+        let config = BuildConfig {
+            breadbox: test::breadbox_with_epoch(2),
+            ..test::build_config()
         };
+        let staged = test::staged_paths();
         let pkgbuild = pkgbuild(
             &config,
             Path::new("/stage"),
@@ -415,51 +410,5 @@ mod tests {
         .unwrap();
 
         assert!(pkgbuild.lines().any(|line| line == "epoch=2"));
-    }
-
-    fn build_config() -> BuildConfig {
-        let breadbox = toml::from_str(
-            r#"
-description-short = "Example"
-license-name = "MIT"
-
-[linux]
-identifier = "com.example.myapp"
-epoch = 2
-"#,
-        )
-        .unwrap();
-        BuildConfig {
-            project_root: PathBuf::new(),
-            manifest_path: PathBuf::new(),
-            out_dir: PathBuf::new(),
-            target_dir: PathBuf::new(),
-            manifest: CargoManifest {
-                package_name: "myapp".to_string(),
-                version: "1.2.3".to_string(),
-                description: None,
-                homepage: None,
-                repository: None,
-                documentation: None,
-                license: None,
-                authors: Vec::new(),
-                binary_name: "myapp".to_string(),
-                binary_source: PathBuf::new(),
-                binary_required_features: Vec::new(),
-                default_run: None,
-                default_features: Vec::new(),
-                workspace_root: PathBuf::new(),
-                target_directory: PathBuf::new(),
-            },
-            breadbox,
-            binary_path: PathBuf::new(),
-            resolved: ResolvedInstall::default(),
-            formats: Vec::new(),
-            arch: Arch::X86_64,
-            profile: "release".to_string(),
-            locked: true,
-            keep_temp: false,
-            test_mode: TestMode::default(),
-        }
     }
 }

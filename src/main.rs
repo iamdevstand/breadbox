@@ -13,6 +13,8 @@ mod output;
 mod pipeline;
 mod project;
 mod report;
+#[cfg(test)]
+mod test;
 mod test_gate;
 mod validation;
 mod windows;
