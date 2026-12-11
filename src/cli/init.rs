@@ -209,7 +209,7 @@ fn render_scaffold(package: &CargoPackage) -> String {
         output.push_str("# Cargo.toml is missing package.authors\n");
     }
 
-    output.push_str("\n[linux]\nidentifier = \"${manifest:package-name}\"\n");
+    output.push_str("\n[linux]\nidentifier = \"${manifest:package-name}\"\n# epoch = 1\n");
     output
 }
 
@@ -253,6 +253,7 @@ mod tests {
         assert!(scaffold.contains("homepage = \"${manifest:repository}\""));
         assert!(scaffold.contains("publisher = \"${manifest:authors.0}\""));
         assert!(scaffold.contains("identifier = \"${manifest:package-name}\""));
+        assert!(scaffold.contains("# epoch = 1"));
         assert!(!scaffold.contains("license"));
     }
 

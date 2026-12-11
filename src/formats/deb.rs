@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{ErrorKind, Read};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -85,21 +86,15 @@ pub(crate) const SPEC: Format = Format {
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
     let mut validation = Validation::new();
-    validation.check(util::validate_required_field(
-        "description-short",
-        config.description_short(),
+    util::validate_required_fields(
+        &mut validation,
         SPEC.name,
-    ));
-    validation.check(util::validate_required_field(
-        "description-long",
-        config.description_long(),
-        SPEC.name,
-    ));
-    validation.check(util::validate_required_field(
-        "publisher",
-        config.publisher(),
-        SPEC.name,
-    ));
+        &[
+            ("description-short", config.description_short()),
+            ("description-long", config.description_long()),
+            ("publisher", config.publisher()),
+        ],
+    );
     validation.check(config.formats.deb.validate());
     validation.finish()
 }
@@ -203,7 +198,10 @@ fn control_contents(
 
     let mut lines = vec![
         format!("Package: {}", package_name(&config.manifest.package_name)?),
-        format!("Version: {}", debian_version(&config.manifest.version)),
+        format!(
+            "Version: {}",
+            debian_control_version(config.breadbox.linux.epoch(), &config.manifest.version)
+        ),
         format!("Architecture: {}", deb_arch(config.arch)),
         format!("Maintainer: {maintainer}"),
         format!("Installed-Size: {}", directory_size_kib(stage)?),
@@ -382,6 +380,14 @@ fn debian_version(version: &str) -> String {
     version.replace('-', "~")
 }
 
+fn debian_control_version(epoch: Option<NonZeroU32>, version: &str) -> String {
+    let version = debian_version(version);
+    match epoch {
+        Some(epoch) => format!("{epoch}:{version}"),
+        None => version,
+    }
+}
+
 fn validate_section(section: &str) -> Result<()> {
     let mut parts = section.split('/');
     let first = parts.next().unwrap_or_default();
@@ -400,4 +406,25 @@ fn valid_section_part(value: &str) -> bool {
         && value.chars().all(|character| {
             character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+
+    use super::{debian_control_version, debian_version};
+
+    #[test]
+    fn converts_prerelease_versions_for_debian() {
+        assert_eq!(debian_version("1.2.3-beta.1"), "1.2.3~beta.1");
+    }
+
+    #[test]
+    fn prefixes_epoch_in_control_version_only() {
+        assert_eq!(
+            debian_control_version(NonZeroU32::new(2), "1.2.3-beta.1"),
+            "2:1.2.3~beta.1"
+        );
+        assert_eq!(debian_version("1.2.3-beta.1"), "1.2.3~beta.1");
+    }
 }

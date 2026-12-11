@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -73,21 +74,15 @@ pub(crate) const SPEC: Format = Format {
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
     let mut validation = Validation::new();
-    validation.check(util::validate_required_field(
-        "description-short",
-        config.description_short(),
+    util::validate_required_fields(
+        &mut validation,
         SPEC.name,
-    ));
-    validation.check(util::validate_required_field(
-        "license-name",
-        config.license_name(),
-        SPEC.name,
-    ));
-    validation.check(util::validate_required_field(
-        "publisher",
-        config.publisher(),
-        SPEC.name,
-    ));
+        &[
+            ("description-short", config.description_short()),
+            ("license-name", config.license_name()),
+            ("publisher", config.publisher()),
+        ],
+    );
     validation.check(config.formats.pkg.validate());
     if config.formats.pkg.namcap && config.homepage().is_none() {
         validation.push(anyhow!(
@@ -122,7 +117,7 @@ fn build_pkg(context: &BuildContext) -> Result<PathBuf> {
     let name = package_name(&config.manifest.package_name)?;
     let version = pkg_version(&config.manifest.version)?;
     let arch = pkg_arch(config.arch);
-    let expected = format!("{name}-{version}-1-{arch}.pkg.tar.zst");
+    let expected = pkg_artifact_name(&name, config.breadbox.linux.epoch(), &version, arch);
 
     let pkg_dir = context.temp.join("pkg");
     let work_dir = pkg_dir.join("build");
@@ -136,7 +131,15 @@ fn build_pkg(context: &BuildContext) -> Result<PathBuf> {
         .with_context(|| format!("cannot create directory: {}", artifact_dir.display()))?;
 
     let staged = staging::stage(&stage_dir, context, &desktop.contents)?;
-    let pkgbuild = pkgbuild(config, &stage_dir, &staged, &name, &version, arch)?;
+    let pkgbuild = pkgbuild(
+        config,
+        &stage_dir,
+        &staged,
+        &name,
+        &version,
+        config.breadbox.linux.epoch(),
+        arch,
+    )?;
     let pkgbuild_path = work_dir.join("PKGBUILD");
     fs::write(&pkgbuild_path, pkgbuild)
         .with_context(|| format!("cannot write {}", pkgbuild_path.display()))?;
@@ -153,7 +156,7 @@ fn build_pkg(context: &BuildContext) -> Result<PathBuf> {
 
     let source = find_package(&artifact_dir, &expected)
         .or_else(|| find_package(&work_dir, &expected))
-        .with_context(|| format!("makepkg produced no package for {name} {version}-1"))?;
+        .with_context(|| format!("makepkg produced no package named {expected}"))?;
     if config.breadbox.formats.pkg.namcap {
         run_namcap(&source)?;
     }
@@ -240,6 +243,7 @@ fn pkgbuild(
     staged: &staging::StagedPaths,
     name: &str,
     version: &str,
+    epoch: Option<NonZeroU32>,
     arch: &str,
 ) -> Result<String> {
     let description = config
@@ -260,6 +264,9 @@ fn pkgbuild(
         format!("pkgdesc={}", shell_quote(description)),
         format!("arch=({})", shell_quote(arch)),
     ];
+    if let Some(epoch) = epoch {
+        lines.push(format!("epoch={epoch}"));
+    }
     if let Some(url) = homepage {
         lines.push(format!("url={}", shell_quote(url)));
     }
@@ -319,6 +326,14 @@ fn find_package(root: &Path, expected: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+fn pkg_artifact_name(name: &str, epoch: Option<NonZeroU32>, version: &str, arch: &str) -> String {
+    let version = match epoch {
+        Some(epoch) => format!("{epoch}:{version}"),
+        None => version.to_string(),
+    };
+    format!("{name}-{version}-1-{arch}.pkg.tar.zst")
+}
+
 fn pkg_version(version: &str) -> Result<String> {
     let mut output = String::with_capacity(version.len());
     for character in version.chars() {
@@ -346,5 +361,105 @@ fn pkg_arch(arch: Arch) -> &'static str {
         Arch::X86_64 => "x86_64",
         Arch::Arm => "armv7h",
         Arch::Aarch64 => "aarch64",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+    use std::path::{Path, PathBuf};
+
+    use crate::arch::Arch;
+    use crate::build_config::BuildConfig;
+    use crate::cargo_manifest::CargoManifest;
+    use crate::install::ResolvedInstall;
+    use crate::linux::staging::StagedPaths;
+    use crate::test_gate::TestMode;
+
+    use super::{pkg_artifact_name, pkg_version, pkgbuild};
+
+    #[test]
+    fn converts_versions_for_arch() {
+        assert_eq!(pkg_version("1.2.3-beta+meta").unwrap(), "1.2.3_beta_meta");
+    }
+
+    #[test]
+    fn artifact_name_includes_epoch() {
+        assert_eq!(
+            pkg_artifact_name("myapp", NonZeroU32::new(2), "1.2.3", "x86_64"),
+            "myapp-2:1.2.3-1-x86_64.pkg.tar.zst"
+        );
+        assert_eq!(
+            pkg_artifact_name("myapp", None, "1.2.3", "x86_64"),
+            "myapp-1.2.3-1-x86_64.pkg.tar.zst"
+        );
+    }
+
+    #[test]
+    fn pkgbuild_includes_epoch() {
+        let config = build_config();
+        let staged = StagedPaths {
+            binary: PathBuf::new(),
+            desktop: PathBuf::new(),
+            files: Vec::new(),
+        };
+        let pkgbuild = pkgbuild(
+            &config,
+            Path::new("/stage"),
+            &staged,
+            "myapp",
+            "1.2.3",
+            config.breadbox.linux.epoch(),
+            "x86_64",
+        )
+        .unwrap();
+
+        assert!(pkgbuild.lines().any(|line| line == "epoch=2"));
+    }
+
+    fn build_config() -> BuildConfig {
+        let breadbox = toml::from_str(
+            r#"
+description-short = "Example"
+license-name = "MIT"
+
+[linux]
+identifier = "com.example.myapp"
+epoch = 2
+"#,
+        )
+        .unwrap();
+        BuildConfig {
+            project_root: PathBuf::new(),
+            manifest_path: PathBuf::new(),
+            out_dir: PathBuf::new(),
+            target_dir: PathBuf::new(),
+            manifest: CargoManifest {
+                package_name: "myapp".to_string(),
+                version: "1.2.3".to_string(),
+                description: None,
+                homepage: None,
+                repository: None,
+                documentation: None,
+                license: None,
+                authors: Vec::new(),
+                binary_name: "myapp".to_string(),
+                binary_source: PathBuf::new(),
+                binary_required_features: Vec::new(),
+                default_run: None,
+                default_features: Vec::new(),
+                workspace_root: PathBuf::new(),
+                target_directory: PathBuf::new(),
+            },
+            breadbox,
+            binary_path: PathBuf::new(),
+            resolved: ResolvedInstall::default(),
+            formats: Vec::new(),
+            arch: Arch::X86_64,
+            profile: "release".to_string(),
+            locked: true,
+            keep_temp: false,
+            test_mode: TestMode::default(),
+        }
     }
 }

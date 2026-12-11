@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
@@ -13,6 +14,7 @@ use crate::validation::Validation;
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LinuxConfig {
     identifier: Option<String>,
+    epoch: Option<u32>,
     #[serde(default)]
     pub icons: BTreeMap<String, String>,
     #[serde(default)]
@@ -55,6 +57,10 @@ impl LinuxConfig {
             bail!("linux.identifier must be a single safe filename component");
         }
         Ok(identifier)
+    }
+
+    pub fn epoch(&self) -> Option<NonZeroU32> {
+        self.epoch.and_then(NonZeroU32::new)
     }
 
     pub fn resolved_icons(&self, root: &Path) -> Result<Vec<ResolvedIcon>> {
@@ -133,4 +139,18 @@ fn require_value<'a>(input: Option<&'a str>, label: &str) -> Result<&'a str> {
     input
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| anyhow!("{label} is required"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LinuxConfig;
+
+    #[test]
+    fn zero_epoch_is_unset() {
+        let config = LinuxConfig {
+            epoch: Some(0),
+            ..LinuxConfig::default()
+        };
+        assert_eq!(config.epoch(), None);
+    }
 }

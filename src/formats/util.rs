@@ -56,6 +56,20 @@ pub(super) fn validate_required_field(
     }
 }
 
+pub(super) fn validate_required_fields(
+    validation: &mut Validation,
+    format_name: &str,
+    fields: &[(&str, Option<&str>)],
+) {
+    for (field_name, field_value) in fields {
+        validation.check(validate_required_field(
+            field_name,
+            *field_value,
+            format_name,
+        ));
+    }
+}
+
 pub(super) fn sanitize_package_name(
     package_name: &str,
     is_allowed_extra: fn(char) -> bool,

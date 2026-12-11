@@ -55,21 +55,15 @@ pub(crate) const SPEC: Format = Format {
 
 fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
     let mut validation = Validation::new();
-    validation.check(util::validate_required_field(
-        "description-short",
-        config.description_short(),
+    util::validate_required_fields(
+        &mut validation,
         SPEC.name,
-    ));
-    validation.check(util::validate_required_field(
-        "description-long",
-        config.description_long(),
-        SPEC.name,
-    ));
-    validation.check(util::validate_required_field(
-        "license-name",
-        config.license_name(),
-        SPEC.name,
-    ));
+        &[
+            ("description-short", config.description_short()),
+            ("description-long", config.description_long()),
+            ("license-name", config.license_name()),
+        ],
+    );
     validation.check(config.formats.rpm.validate());
     validation.finish()
 }
@@ -120,6 +114,9 @@ fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
         format!("Name:       {package_name}"),
         format!("Version:    {rpm_version}"),
     ];
+    if let Some(epoch) = config.breadbox.linux.epoch() {
+        spec.push(format!("Epoch:      {epoch}"));
+    }
     if let Some(publisher) = config.breadbox.publisher() {
         spec.push(format!("Vendor:     {publisher}"));
     }
