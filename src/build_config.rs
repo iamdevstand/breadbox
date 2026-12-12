@@ -44,8 +44,9 @@ impl BuildConfig {
         let formats = formats.to_vec();
 
         let snapshot = ProjectSnapshot::load_with_paths(resolved_paths.clone(), &profile, out_dir)?;
-        crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let breadbox = snapshot.breadbox_config()?;
+        breadbox.formats.ensure_allowed(&formats)?;
+        crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let test_mode = test_mode.unwrap_or(breadbox.tests.mode);
         let install =
             ResolvedInstall::resolve(&breadbox.install, &formats, &resolved_paths.project_root)?;

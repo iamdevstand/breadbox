@@ -30,11 +30,67 @@ static FORMATS: &[Format] = &[appimage::SPEC, deb::SPEC, pkg::SPEC, raw::SPEC, r
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct FormatsConfig {
+    allowed: Option<Vec<String>>,
     pub(crate) deb: deb::Config,
     pub(crate) pkg: pkg::Config,
     pub(crate) rpm: rpm::Config,
     pub(crate) raw: raw::Config,
     pub(crate) appimage: appimage::Config,
+}
+
+impl FormatsConfig {
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.allowed_formats().map(|_| ())
+    }
+
+    pub(crate) fn ensure_allowed(&self, selected: &[Format]) -> Result<()> {
+        let Some(allowed) = self.allowed_formats()? else {
+            return Ok(());
+        };
+        let disallowed = selected
+            .iter()
+            .filter(|format| !allowed.contains(format))
+            .map(|format| format.name)
+            .collect::<Vec<_>>();
+        if disallowed.is_empty() {
+            return Ok(());
+        }
+
+        let allowed = allowed
+            .iter()
+            .map(|format| format.name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        bail!(
+            "format(s) not allowed by this project: {}. Allowed formats: {allowed}",
+            disallowed.join(", ")
+        )
+    }
+
+    fn allowed_formats(&self) -> Result<Option<Vec<Format>>> {
+        let Some(values) = self.allowed.as_deref() else {
+            return Ok(None);
+        };
+        if values.is_empty() {
+            bail!("formats.allowed must list at least one format. Omit it to allow all formats");
+        }
+
+        let mut formats = Vec::new();
+        for value in values {
+            let value = value.trim();
+            if value.is_empty() {
+                bail!("formats.allowed contains an empty format");
+            }
+            let format = Format::from_str(value).map_err(|_| {
+                anyhow::anyhow!("formats.allowed contains unknown format '{value}'")
+            })?;
+            if formats.contains(&format) {
+                bail!("formats.allowed contains duplicate format '{value}'");
+            }
+            formats.push(format);
+        }
+        Ok(Some(formats))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,4 +269,72 @@ pub(crate) fn required_dependencies(
         }
     }
     dependencies
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(allowed: Option<&[&str]>) -> FormatsConfig {
+        FormatsConfig {
+            allowed: allowed.map(|values| values.iter().map(|value| value.to_string()).collect()),
+            ..FormatsConfig::default()
+        }
+    }
+
+    fn format(name: &str) -> Format {
+        name.parse().unwrap()
+    }
+
+    #[test]
+    fn allowlist_permits_any_format_when_unset() {
+        let config = config(None);
+
+        config.validate().unwrap();
+        config
+            .ensure_allowed(&[format("deb"), format("rpm")])
+            .unwrap();
+    }
+
+    #[test]
+    fn allowlist_permits_selected_subset_and_trims_entries() {
+        let config = config(Some(&[" rpm "]));
+
+        config.validate().unwrap();
+        config.ensure_allowed(&[format("rpm")]).unwrap();
+    }
+
+    #[test]
+    fn allowlist_rejects_disallowed_selection() {
+        let config = config(Some(&["rpm"]));
+
+        let error = config
+            .ensure_allowed(&[format("deb"), format("appimage")])
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("deb, appimage"));
+        assert!(error.contains("Allowed formats: rpm"));
+    }
+
+    #[test]
+    fn allowlist_rejects_invalid_entries() {
+        let error = config(Some(&[])).validate().unwrap_err().to_string();
+        assert!(error.contains("must list at least one format"));
+
+        let error = config(Some(&[" "])).validate().unwrap_err().to_string();
+        assert!(error.contains("contains an empty format"));
+
+        let error = config(Some(&["not-a-format"]))
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("contains unknown format 'not-a-format'"));
+
+        let error = config(Some(&["rpm", "rpm"]))
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("contains duplicate format 'rpm'"));
+    }
 }

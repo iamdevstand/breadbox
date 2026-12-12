@@ -43,6 +43,7 @@ impl BreadboxConfig {
         document.interpolate(snapshot)?;
         let config: Self = document.deserialize()?;
         config.install.validate()?;
+        config.formats.validate()?;
         Ok(config)
     }
 

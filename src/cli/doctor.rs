@@ -38,6 +38,7 @@ impl DoctorArgs {
             BreadboxConfig::default()
         };
 
+        config.formats.ensure_allowed(&selected_formats)?;
         let required = required_dependencies(&selected_formats, &config.formats);
         let missing = dependencies::missing(project_root, &required);
         output::dependency_header();
