@@ -32,16 +32,34 @@ const SHLIBDEPS_STAGING_WARNING: &str =
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct Config {
     extra_depends: Vec<String>,
+    pre_depends: Vec<String>,
+    recommends: Vec<String>,
+    suggests: Vec<String>,
+    enhances: Vec<String>,
+    conflicts: Vec<String>,
+    breaks: Vec<String>,
+    provides: Vec<String>,
+    replaces: Vec<String>,
     shlibdeps: bool,
     section: Option<String>,
+    priority: Option<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             extra_depends: Vec::new(),
+            pre_depends: Vec::new(),
+            recommends: Vec::new(),
+            suggests: Vec::new(),
+            enhances: Vec::new(),
+            conflicts: Vec::new(),
+            breaks: Vec::new(),
+            provides: Vec::new(),
+            replaces: Vec::new(),
             shlibdeps: true,
             section: None,
+            priority: None,
         }
     }
 }
@@ -49,13 +67,18 @@ impl Default for Config {
 impl Config {
     fn validate(&self) -> Result<()> {
         let mut validation = Validation::new();
-        validation.check(util::validate_dependency_clauses(
-            &self.extra_depends,
-            "formats.deb.extra-depends",
-            util::DependencyClausePolicy::NewlinesOnly,
-        ));
+        for (key, _, clauses) in self.relation_lists() {
+            validation.check(util::validate_dependency_clauses(
+                clauses,
+                &format!("formats.deb.{key}"),
+                util::DependencyClausePolicy::NewlinesOnly,
+            ));
+        }
         if let Some(section) = self.section() {
             validation.check(validate_section(section));
+        }
+        if let Some(priority) = self.priority() {
+            validation.check(validate_priority(priority));
         }
         validation.finish()
     }
@@ -64,8 +87,47 @@ impl Config {
         util::normalized_list(&self.extra_depends)
     }
 
+    fn relation_lists(&self) -> [(&'static str, &'static str, &[String]); 9] {
+        [
+            ("extra-depends", "Depends", &self.extra_depends),
+            ("pre-depends", "Pre-Depends", &self.pre_depends),
+            ("recommends", "Recommends", &self.recommends),
+            ("suggests", "Suggests", &self.suggests),
+            ("enhances", "Enhances", &self.enhances),
+            ("conflicts", "Conflicts", &self.conflicts),
+            ("breaks", "Breaks", &self.breaks),
+            ("provides", "Provides", &self.provides),
+            ("replaces", "Replaces", &self.replaces),
+        ]
+    }
+
+    fn relation_lines(&self, depends: Option<&str>) -> Vec<(&'static str, String)> {
+        let mut lines = Vec::new();
+        let extra_depends = self.extra_depends();
+        if let Some(depends) = join_dependencies(&[depends.unwrap_or_default()], &extra_depends) {
+            lines.push(("Depends", depends));
+        }
+        for (key, tag, clauses) in self.relation_lists() {
+            if key == "extra-depends" {
+                continue;
+            }
+            let values = util::normalized_list(clauses);
+            if !values.is_empty() {
+                lines.push((tag, values.join(", ")));
+            }
+        }
+        lines
+    }
+
     fn section(&self) -> Option<&str> {
         self.section
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    }
+
+    fn priority(&self) -> Option<&str> {
+        self.priority
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -141,14 +203,13 @@ fn build_deb(context: &BuildContext) -> Result<PathBuf> {
     let desktop = crate::linux::desktop::generate(context)?;
     let staged = staging::stage(&stage, context, &desktop.contents)?;
     let deb_settings = &config.breadbox.formats.deb;
-    let extra_depends = deb_settings.extra_depends();
-    let depends = if deb_settings.shlibdeps {
+    let shlibdeps = if deb_settings.shlibdeps {
         let binaries = elf_paths(&staged)?;
-        resolve_depends(&deb_dir, &binaries, &extra_depends)?
+        resolve_depends(&deb_dir, &binaries, &[])?
     } else {
-        join_dependencies(&[], &extra_depends)
+        None
     };
-    let control = control_contents(config, &stage, depends.as_deref(), deb_settings.section())?;
+    let control = control_contents(config, &stage, shlibdeps.as_deref())?;
     let control_dir = stage.join("DEBIAN");
     linux_install::create_dirs(&control_dir)?;
     let control_path = control_dir.join("control");
@@ -180,12 +241,7 @@ fn build_deb(context: &BuildContext) -> Result<PathBuf> {
     Ok(destination)
 }
 
-fn control_contents(
-    config: &BuildConfig,
-    stage: &Path,
-    depends: Option<&str>,
-    section: Option<&str>,
-) -> Result<String> {
+fn control_contents(config: &BuildConfig, stage: &Path, depends: Option<&str>) -> Result<String> {
     let description = config
         .breadbox
         .description_short()
@@ -206,11 +262,14 @@ fn control_contents(
         format!("Maintainer: {maintainer}"),
         format!("Installed-Size: {}", directory_size_kib(stage)?),
     ];
-    if let Some(section) = section {
+    if let Some(section) = config.breadbox.formats.deb.section() {
         lines.push(format!("Section: {section}"));
     }
-    if let Some(depends) = depends.filter(|value| !value.is_empty()) {
-        lines.push(format!("Depends: {depends}"));
+    if let Some(priority) = config.breadbox.formats.deb.priority() {
+        lines.push(format!("Priority: {priority}"));
+    }
+    for (tag, value) in config.breadbox.formats.deb.relation_lines(depends) {
+        lines.push(format!("{tag}: {value}"));
     }
     if let Some(homepage) = homepage {
         lines.push(format!("Homepage: {homepage}"));
@@ -221,7 +280,7 @@ fn control_contents(
         .description_long()
         .context("description-long is required for deb builds")?;
     for line in description_long.lines() {
-        if line.is_empty() {
+        if line.trim().is_empty() {
             lines.push(" .".to_string());
         } else {
             lines.push(format!(" {line}"));
@@ -333,12 +392,17 @@ fn resolve_depends(root: &Path, binaries: &[PathBuf], extra: &[&str]) -> Result<
 }
 
 fn join_dependencies(values: &[&str], extra: &[&str]) -> Option<String> {
-    let parts = values
+    let mut parts = Vec::new();
+    for value in values
         .iter()
         .chain(extra.iter())
         .map(|value| value.trim())
         .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>();
+    {
+        if !parts.contains(&value) {
+            parts.push(value);
+        }
+    }
     if parts.is_empty() {
         None
     } else {
@@ -401,6 +465,13 @@ fn validate_section(section: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_priority(priority: &str) -> Result<()> {
+    if !matches!(priority, "required" | "important" | "standard" | "optional") {
+        bail!("formats.deb.priority must be one of: required, important, standard, optional");
+    }
+    Ok(())
+}
+
 fn valid_section_part(value: &str) -> bool {
     !value.is_empty()
         && value.chars().all(|character| {
@@ -410,9 +481,17 @@ fn valid_section_part(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::num::NonZeroU32;
 
-    use super::{debian_control_version, debian_version};
+    use tempfile::tempdir;
+
+    use super::{
+        Config, debian_control_version, debian_version, elf_paths, join_dependencies, package_name,
+        validate_section, write_conffiles,
+    };
+    use crate::linux::install::{self, FileRole};
+    use crate::linux::staging::{StagedInstallFile, StagedPaths};
 
     #[test]
     fn converts_prerelease_versions_for_debian() {
@@ -426,5 +505,207 @@ mod tests {
             "2:1.2.3~beta.1"
         );
         assert_eq!(debian_version("1.2.3-beta.1"), "1.2.3~beta.1");
+    }
+
+    #[test]
+    fn package_name_normalizes_and_enforces_minimum_length() {
+        assert_eq!(package_name("My_App.Name").unwrap(), "my-app.name");
+        let short = package_name("a").unwrap_err().to_string();
+        assert!(short.contains("at least two characters"));
+        let invalid = package_name("-bad").unwrap_err().to_string();
+        assert!(invalid.contains("cannot be converted to a Debian package name"));
+    }
+
+    #[test]
+    fn validates_section_format() {
+        assert!(validate_section("utils").is_ok());
+        assert!(validate_section("contrib/games").is_ok());
+        assert!(validate_section("Utils").is_err());
+        assert!(validate_section("bad/section/name").is_err());
+        assert!(validate_section("bad section").is_err());
+    }
+
+    #[test]
+    fn validates_priority() {
+        assert!(super::validate_priority("optional").is_ok());
+        let error = super::validate_priority("extra").unwrap_err().to_string();
+        assert!(error.contains("formats.deb.priority must be one of"));
+    }
+
+    #[test]
+    fn config_validates_relations_and_section() {
+        let config = Config {
+            extra_depends: vec!["libc6 (>= 2.34)".to_string()],
+            pre_depends: vec!["dpkg (>= 1.16)".to_string()],
+            recommends: vec!["fonts-noto".to_string()],
+            suggests: vec!["xdg-utils".to_string()],
+            enhances: vec!["browser".to_string()],
+            conflicts: vec!["oldpkg".to_string()],
+            breaks: vec!["olderpkg (<< 2)".to_string()],
+            provides: vec!["virtual-demo".to_string()],
+            replaces: vec!["oldpkg".to_string()],
+            shlibdeps: true,
+            section: Some("utils".to_string()),
+            priority: Some("optional".to_string()),
+        };
+        config.validate().unwrap();
+
+        let bad = Config {
+            extra_depends: vec!["bad\nline".to_string()],
+            section: Some("Bad Section".to_string()),
+            priority: Some("extra".to_string()),
+            ..Config::default()
+        };
+        let error = bad.validate().unwrap_err().to_string();
+        assert!(error.contains("formats.deb.extra-depends must not contain newlines"));
+        assert!(error.contains("formats.deb.section must be a Debian section name"));
+        assert!(error.contains("formats.deb.priority must be one of"));
+    }
+
+    #[test]
+    fn relation_lines_include_depends_and_custom_relations() {
+        let config = Config {
+            extra_depends: vec!["ca-certificates".to_string()],
+            pre_depends: vec!["init-system-helpers (>= 1.54~)".to_string()],
+            conflicts: vec!["old-demo".to_string()],
+            ..Config::default()
+        };
+        let lines = config.relation_lines(Some("libc6 (>= 2.34)"));
+        assert!(lines.contains(&("Depends", "libc6 (>= 2.34), ca-certificates".to_string())));
+        assert!(lines.contains(&("Pre-Depends", "init-system-helpers (>= 1.54~)".to_string())));
+        assert!(lines.contains(&("Conflicts", "old-demo".to_string())));
+        assert!(!lines.iter().any(|(tag, _)| *tag == "Recommends"));
+    }
+
+    #[test]
+    fn joins_dependencies_and_drops_empty_values() {
+        assert_eq!(
+            join_dependencies(
+                &["libc6, libgtk-3-0", "ca-certificates", ""],
+                &["ca-certificates", "  "]
+            )
+            .as_deref(),
+            Some("libc6, libgtk-3-0, ca-certificates")
+        );
+        assert_eq!(join_dependencies(&["", "  "], &[]), None);
+    }
+
+    #[test]
+    fn write_conffiles_lists_only_config_files() {
+        let temp = tempdir().unwrap();
+        let stage = temp.path().join("stage");
+        let control_dir = stage.join("DEBIAN");
+        let config_file = stage.join("etc/demo/config.toml");
+        let data_file = stage.join("usr/bin/demo");
+        fs::create_dir_all(config_file.parent().unwrap()).unwrap();
+        fs::create_dir_all(data_file.parent().unwrap()).unwrap();
+        fs::create_dir_all(&control_dir).unwrap();
+        fs::write(&config_file, "").unwrap();
+        fs::write(&data_file, "").unwrap();
+
+        let staged = StagedPaths {
+            binary: data_file.clone(),
+            desktop: data_file.clone(),
+            files: vec![
+                StagedInstallFile {
+                    destination: data_file,
+                    role: FileRole::Data,
+                },
+                StagedInstallFile {
+                    destination: config_file,
+                    role: FileRole::Config,
+                },
+            ],
+        };
+
+        write_conffiles(&control_dir, &stage, &staged).unwrap();
+        let contents = fs::read_to_string(control_dir.join("conffiles")).unwrap();
+        assert_eq!(contents, "/etc/demo/config.toml\n");
+        let mode = fs::metadata(control_dir.join("conffiles"))
+            .unwrap()
+            .permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(mode.mode() & 0o777, install::DEFAULT_FILE_MODE);
+        }
+        let _ = mode;
+    }
+
+    #[test]
+    fn elf_paths_selects_only_elf_files() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        let elf = root.join("bin/demo");
+        let text = root.join("etc/demo.conf");
+        let short = root.join("short");
+        fs::create_dir_all(elf.parent().unwrap()).unwrap();
+        fs::create_dir_all(text.parent().unwrap()).unwrap();
+        fs::write(&elf, [0x7f, b'E', b'L', b'F', 0x02]).unwrap();
+        fs::write(&text, b"not elf").unwrap();
+        fs::write(&short, [0x7f, b'E']).unwrap();
+
+        let staged = StagedPaths {
+            binary: elf.clone(),
+            desktop: text.clone(),
+            files: vec![
+                StagedInstallFile {
+                    destination: text,
+                    role: FileRole::Data,
+                },
+                StagedInstallFile {
+                    destination: short,
+                    role: FileRole::Data,
+                },
+            ],
+        };
+
+        let paths = elf_paths(&staged).unwrap();
+        assert_eq!(paths, vec![elf]);
+    }
+
+    #[test]
+    fn control_contents_renders_relations_and_description() {
+        let mut config = crate::test::build_config();
+        let breadbox: crate::config::BreadboxConfig = toml::from_str(
+            r#"
+app-name = "Demo"
+description-short = "Demo app"
+description-long = "A demo application.\n   \nSecond paragraph."
+homepage = "https://example.com"
+license-name = "MIT"
+publisher = "Alice <alice@example.com>"
+
+[linux]
+identifier = "com.example.demo"
+
+[formats.deb]
+extra-depends = ["ca-certificates"]
+pre-depends = ["init-system-helpers (>= 1.54~)"]
+recommends = ["fonts-noto"]
+section = "utils"
+priority = "optional"
+"#,
+        )
+        .unwrap();
+        config.breadbox = breadbox;
+
+        let stage = tempdir().unwrap();
+        let control =
+            super::control_contents(&config, stage.path(), Some("libc6 (>= 2.34)")).unwrap();
+
+        assert!(control.contains("Package: demo\n"));
+        assert!(control.contains("Version: 1.2.3\n"));
+        assert!(control.contains("Section: utils\n"));
+        assert!(control.contains("Priority: optional\n"));
+        assert!(control.contains("Depends: libc6 (>= 2.34), ca-certificates\n"));
+        assert!(control.contains("Pre-Depends: init-system-helpers (>= 1.54~)\n"));
+        assert!(control.contains("Recommends: fonts-noto\n"));
+        assert!(control.contains("Homepage: https://example.com\n"));
+        assert!(
+            control
+                .contains("Description: Demo app\n A demo application.\n .\n Second paragraph.\n")
+        );
+        assert!(control.ends_with('\n'));
     }
 }
