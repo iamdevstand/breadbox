@@ -490,7 +490,7 @@ mod tests {
         Config, debian_control_version, debian_version, elf_paths, join_dependencies, package_name,
         validate_section, write_conffiles,
     };
-    use crate::linux::install::{self, FileRole};
+    use crate::linux::install::FileRole;
     use crate::linux::staging::{StagedInstallFile, StagedPaths};
 
     #[test]
@@ -627,6 +627,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            use crate::linux::install;
+
             assert_eq!(mode.mode() & 0o777, install::DEFAULT_FILE_MODE);
         }
         let _ = mode;
