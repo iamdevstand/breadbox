@@ -488,10 +488,17 @@ mod tests {
 
     use super::{
         Config, debian_control_version, debian_version, elf_paths, join_dependencies, package_name,
-        validate_section, write_conffiles,
+        validate_section,
     };
     use crate::linux::install::FileRole;
     use crate::linux::staging::{StagedInstallFile, StagedPaths};
+
+    #[cfg(unix)]
+    use super::write_conffiles;
+    #[cfg(unix)]
+    use crate::linux::install;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn converts_prerelease_versions_for_debian() {
@@ -625,13 +632,8 @@ mod tests {
         let mode = fs::metadata(control_dir.join("conffiles"))
             .unwrap()
             .permissions();
-        #[cfg(unix)]
-        {
-            use crate::linux::install;
-            use std::os::unix::fs::PermissionsExt;
 
-            assert_eq!(mode.mode() & 0o777, install::DEFAULT_FILE_MODE);
-        }
+        assert_eq!(mode.mode() & 0o777, install::DEFAULT_FILE_MODE);
         let _ = mode;
     }
 
