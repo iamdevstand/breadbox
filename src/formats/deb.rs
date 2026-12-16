@@ -590,6 +590,7 @@ mod tests {
         assert_eq!(join_dependencies(&["", "  "], &[]), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn write_conffiles_lists_only_config_files() {
         let temp = tempdir().unwrap();
@@ -626,8 +627,8 @@ mod tests {
             .permissions();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             use crate::linux::install;
+            use std::os::unix::fs::PermissionsExt;
 
             assert_eq!(mode.mode() & 0o777, install::DEFAULT_FILE_MODE);
         }
