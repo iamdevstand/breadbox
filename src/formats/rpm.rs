@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::arch::Arch;
@@ -25,19 +25,64 @@ const RPMBUILD: Dependency = Dependency::tool_with_message(
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct Config {
     extra_requires: Vec<String>,
+    provides: Vec<String>,
+    conflicts: Vec<String>,
+    obsoletes: Vec<String>,
+    recommends: Vec<String>,
+    suggests: Vec<String>,
+    supplements: Vec<String>,
+    enhances: Vec<String>,
+    vendor: Option<String>,
 }
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        util::validate_dependency_clauses(
-            &self.extra_requires,
-            "formats.rpm.extra-requires",
-            util::DependencyClausePolicy::NewlinesOnly,
-        )
+        let mut validation = Validation::new();
+        for (key, _, clauses) in self.relation_lists() {
+            validation.check(util::validate_dependency_clauses(
+                clauses,
+                &format!("formats.rpm.{key}"),
+                util::DependencyClausePolicy::NewlinesOnly,
+            ));
+        }
+        if let Some(vendor) = self.vendor()
+            && vendor
+                .chars()
+                .any(|character| matches!(character, '\n' | '\r'))
+        {
+            validation.push(anyhow!("formats.rpm.vendor must not contain newlines"));
+        }
+        validation.finish()
     }
 
-    fn extra_requires(&self) -> Vec<&str> {
-        util::normalized_list(&self.extra_requires)
+    fn relation_lists(&self) -> [(&'static str, &'static str, &[String]); 8] {
+        [
+            ("extra-requires", "Requires", &self.extra_requires),
+            ("provides", "Provides", &self.provides),
+            ("conflicts", "Conflicts", &self.conflicts),
+            ("obsoletes", "Obsoletes", &self.obsoletes),
+            ("recommends", "Recommends", &self.recommends),
+            ("suggests", "Suggests", &self.suggests),
+            ("supplements", "Supplements", &self.supplements),
+            ("enhances", "Enhances", &self.enhances),
+        ]
+    }
+
+    fn relation_lines(&self) -> Vec<(&'static str, &str)> {
+        let mut lines = Vec::new();
+        for (_, tag, clauses) in self.relation_lists() {
+            for clause in util::normalized_list(clauses) {
+                lines.push((tag, clause));
+            }
+        }
+        lines
+    }
+
+    fn vendor(&self) -> Option<&str> {
+        self.vendor
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
     }
 }
 
@@ -86,6 +131,7 @@ fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let desktop = crate::linux::desktop::generate(context)?;
     let package_name = package_name(&config.manifest.package_name)?;
+    let rpm_settings = &config.breadbox.formats.rpm;
     let (rpm_version, rpm_release) = rpm_version_release(&config.manifest.version);
 
     let rpmbuild_dir = context.temp.join("rpmbuild");
@@ -117,26 +163,27 @@ fn build_rpm(context: &BuildContext) -> Result<PathBuf> {
     if let Some(epoch) = config.breadbox.linux.epoch() {
         spec.push(format!("Epoch:      {epoch}"));
     }
-    if let Some(publisher) = config.breadbox.publisher() {
-        spec.push(format!("Vendor:     {publisher}"));
-    }
     spec.extend([
         format!("Release:    {rpm_release}%{{?dist}}"),
-        format!("Summary:    {description}"),
-        format!("License:    {license_name}"),
+        format!("Summary:    {}", escape_spec_text(description)),
+        format!("License:    {}", escape_spec_text(license_name)),
         format!("BuildArch:  {}", rpm_arch(config.arch)),
     ]);
-    let homepage = config.breadbox.homepage();
-    if let Some(homepage) = homepage {
-        spec.push(format!("URL:        {homepage}"));
+    if let Some(publisher) = config.breadbox.publisher() {
+        spec.push(format!("Packager:   {}", escape_spec_text(publisher)));
     }
-    for requires in config.breadbox.formats.rpm.extra_requires() {
-        spec.push(format!("Requires:   {requires}"));
+    if let Some(vendor) = rpm_settings.vendor() {
+        spec.push(format!("Vendor:     {}", escape_spec_text(vendor)));
     }
+    if let Some(homepage) = config.breadbox.homepage() {
+        spec.push(format!("URL:        {}", escape_spec_text(homepage)));
+    }
+    for (tag, clause) in rpm_settings.relation_lines() {
+        spec.push(format!("{tag}:   {clause}"));
+    }
+    spec.extend([String::new(), "%description".to_string()]);
+    spec.extend(description_lines(long_description));
     spec.extend([
-        String::new(),
-        "%description".to_string(),
-        long_description.to_string(),
         String::new(),
         "%install".to_string(),
         format!("cp -a \"%{{_sourcedir}}/{package_name}/.\" \"%{{buildroot}}/\""),
@@ -214,6 +261,27 @@ fn rpm_file_pattern(path: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+fn escape_spec_text(value: &str) -> String {
+    value.replace('%', "%%")
+}
+
+fn description_lines(value: &str) -> Vec<String> {
+    const ZERO_WIDTH_SPACE: &str = "\u{200b}";
+    value
+        .lines()
+        .map(|line| {
+            let escaped = escape_spec_text(line);
+            if line.starts_with('%') {
+                format!(" {escaped}")
+            } else if line.starts_with('#') {
+                format!("{ZERO_WIDTH_SPACE}{escaped}")
+            } else {
+                escaped
+            }
+        })
+        .collect()
+}
+
 fn rpm_version_release(version: &str) -> (String, String) {
     let (base, pre) = match version.split_once('-') {
         Some((base, pre)) if !pre.is_empty() => (base, Some(pre)),
@@ -288,4 +356,72 @@ fn find_rpm(
     fs::copy(&source, &destination)
         .with_context(|| format!("cannot copy rpm to {}", destination.display()))?;
     Ok(destination)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, description_lines, escape_spec_text, rpm_version_release};
+
+    #[test]
+    fn splits_version_and_release() {
+        assert_eq!(
+            rpm_version_release("1.2.3"),
+            ("1.2.3".to_string(), "1".to_string())
+        );
+        assert_eq!(
+            rpm_version_release("1.2.3-beta.1"),
+            ("1.2.3".to_string(), "0.beta.1".to_string())
+        );
+    }
+
+    #[test]
+    fn escapes_spec_text() {
+        assert_eq!(escape_spec_text("100% \\ ready"), "100%% \\ ready");
+        assert_eq!(escape_spec_text("%install"), "%%install");
+    }
+
+    #[test]
+    fn keeps_description_lines_from_starting_sections() {
+        assert_eq!(
+            description_lines("First line.\n%install\n100% documented."),
+            vec!["First line.", " %%install", "100%% documented."]
+        );
+    }
+
+    #[test]
+    fn keeps_description_lines_from_starting_comments() {
+        assert_eq!(
+            description_lines("First line.\n#1 detail\nDone."),
+            vec!["First line.", "\u{200b}#1 detail", "Done."]
+        );
+    }
+
+    #[test]
+    fn rejects_vendor_newlines() {
+        let config = Config {
+            vendor: Some("Bad\nVendor".to_string()),
+            ..Config::default()
+        };
+
+        let error = config.validate().unwrap_err().to_string();
+        assert!(error.contains("formats.rpm.vendor must not contain newlines"));
+    }
+
+    #[test]
+    fn renders_relation_tags_in_order() {
+        let config = Config {
+            extra_requires: vec!["bash".to_string()],
+            provides: vec!["myapp".to_string()],
+            conflicts: vec!["oldapp".to_string()],
+            ..Config::default()
+        };
+        assert_eq!(
+            config.relation_lines(),
+            vec![
+                ("Requires", "bash"),
+                ("Provides", "myapp"),
+                ("Conflicts", "oldapp")
+            ]
+        );
+    }
 }
