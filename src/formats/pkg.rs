@@ -33,16 +33,41 @@ const NAMCAP: Dependency = Dependency::tool_with_message(
     "Install namcap (usually provided by the namcap package on Arch-based systems)",
 );
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct Config {
     extra_depends: Vec<String>,
+    optdepends: Vec<String>,
+    provides: Vec<String>,
+    conflicts: Vec<String>,
+    replaces: Vec<String>,
+    #[serde(default = "default_pkgrel")]
+    pkgrel: String,
     namcap: bool,
+}
+
+fn default_pkgrel() -> String {
+    "1".to_string()
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            extra_depends: Vec::new(),
+            optdepends: Vec::new(),
+            provides: Vec::new(),
+            conflicts: Vec::new(),
+            replaces: Vec::new(),
+            pkgrel: default_pkgrel(),
+            namcap: false,
+        }
+    }
 }
 
 impl Config {
     fn validate(&self) -> Result<()> {
-        util::validate_dependency_clauses(
+        let mut validation = Validation::new();
+        validation.check(util::validate_dependency_clauses(
             &self.extra_depends,
             "formats.pkg.extra-depends",
             util::DependencyClausePolicy::AllowedChars(|character| {
@@ -52,12 +77,81 @@ impl Config {
                         '@' | '.' | '_' | '+' | '-' | '<' | '=' | '>' | ':'
                     )
             }),
-        )
+        ));
+        for (key, clauses) in self.newline_only_lists() {
+            validation.check(util::validate_dependency_clauses(
+                clauses,
+                &format!("formats.pkg.{key}"),
+                util::DependencyClausePolicy::NewlinesOnly,
+            ));
+        }
+        validation.check(validate_pkgrel(self.pkgrel()));
+        validation.finish()
     }
 
     fn extra_depends(&self) -> Vec<&str> {
-        util::normalized_list(&self.extra_depends)
+        normalized_deduped(&self.extra_depends)
     }
+
+    fn optdepends(&self) -> Vec<&str> {
+        normalized_deduped(&self.optdepends)
+    }
+
+    fn provides(&self) -> Vec<&str> {
+        normalized_deduped(&self.provides)
+    }
+
+    fn conflicts(&self) -> Vec<&str> {
+        normalized_deduped(&self.conflicts)
+    }
+
+    fn replaces(&self) -> Vec<&str> {
+        normalized_deduped(&self.replaces)
+    }
+
+    fn pkgrel(&self) -> &str {
+        self.pkgrel.trim()
+    }
+
+    fn newline_only_lists(&self) -> [(&'static str, &[String]); 4] {
+        [
+            ("optdepends", &self.optdepends),
+            ("provides", &self.provides),
+            ("conflicts", &self.conflicts),
+            ("replaces", &self.replaces),
+        ]
+    }
+}
+
+fn normalized_deduped(values: &[String]) -> Vec<&str> {
+    let mut result = Vec::new();
+    for value in util::normalized_list(values) {
+        if !result.contains(&value) {
+            result.push(value);
+        }
+    }
+    result
+}
+
+fn validate_pkgrel(pkgrel: &str) -> Result<()> {
+    let valid = match pkgrel.split_once('.') {
+        None => is_positive_integer(pkgrel),
+        Some((head, tail)) => {
+            !tail.contains('.') && is_positive_integer(head) && is_positive_integer(tail)
+        }
+    };
+    if !valid {
+        bail!("formats.pkg.pkgrel must be a positive integer release like 1 or 1.1");
+    }
+    Ok(())
+}
+
+fn is_positive_integer(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let Some(first) = bytes.first() else {
+        return false;
+    };
+    *first != b'0' && bytes.iter().all(u8::is_ascii_digit)
 }
 
 pub(crate) const SPEC: Format = Format {
@@ -117,7 +211,8 @@ fn build_pkg(context: &BuildContext) -> Result<PathBuf> {
     let name = package_name(&config.manifest.package_name)?;
     let version = pkg_version(&config.manifest.version)?;
     let arch = pkg_arch(config.arch);
-    let expected = pkg_artifact_name(&name, config.breadbox.linux.epoch(), &version, arch);
+    let pkgrel = config.breadbox.formats.pkg.pkgrel();
+    let expected = pkg_artifact_name(&name, config.breadbox.linux.epoch(), &version, pkgrel, arch);
 
     let pkg_dir = context.temp.join("pkg");
     let work_dir = pkg_dir.join("build");
@@ -260,7 +355,7 @@ fn pkgbuild(
     let mut lines = vec![
         format!("pkgname={}", shell_quote(name)),
         format!("pkgver={}", shell_quote(version)),
-        "pkgrel=1".to_string(),
+        format!("pkgrel={}", shell_quote(format_config.pkgrel())),
         format!("pkgdesc={}", shell_quote(description)),
         format!("arch=({})", shell_quote(arch)),
     ];
@@ -275,6 +370,22 @@ fn pkgbuild(
         "depends=({})",
         shell_array(&format_config.extra_depends())
     ));
+    let optdepends = format_config.optdepends();
+    if !optdepends.is_empty() {
+        lines.push(format!("optdepends=({})", shell_array(&optdepends)));
+    }
+    let provides = format_config.provides();
+    if !provides.is_empty() {
+        lines.push(format!("provides=({})", shell_array(&provides)));
+    }
+    let conflicts = format_config.conflicts();
+    if !conflicts.is_empty() {
+        lines.push(format!("conflicts=({})", shell_array(&conflicts)));
+    }
+    let replaces = format_config.replaces();
+    if !replaces.is_empty() {
+        lines.push(format!("replaces=({})", shell_array(&replaces)));
+    }
     lines.push("options=('!debug')".to_string());
 
     let backups = backup_entries(stage, staged);
@@ -326,12 +437,18 @@ fn find_package(root: &Path, expected: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-fn pkg_artifact_name(name: &str, epoch: Option<NonZeroU32>, version: &str, arch: &str) -> String {
+fn pkg_artifact_name(
+    name: &str,
+    epoch: Option<NonZeroU32>,
+    version: &str,
+    pkgrel: &str,
+    arch: &str,
+) -> String {
     let version = match epoch {
         Some(epoch) => format!("{epoch}:{version}"),
         None => version.to_string(),
     };
-    format!("{name}-{version}-1-{arch}.pkg.tar.zst")
+    format!("{name}-{version}-{pkgrel}-{arch}.pkg.tar.zst")
 }
 
 fn pkg_version(version: &str) -> Result<String> {
@@ -372,31 +489,44 @@ mod tests {
     use crate::build_config::BuildConfig;
     use crate::test;
 
-    use super::{pkg_artifact_name, pkg_version, pkgbuild};
+    use super::{
+        Config, namcap_findings, package_name, pkg_artifact_name, pkg_version, pkgbuild,
+        shell_quote, validate_pkg_manifest,
+    };
 
     #[test]
     fn converts_versions_for_arch() {
         assert_eq!(pkg_version("1.2.3-beta+meta").unwrap(), "1.2.3_beta_meta");
+        let error = pkg_version("1.2.3 beta").unwrap_err().to_string();
+        assert!(error.contains("cannot be converted to an Arch package version"));
     }
 
     #[test]
-    fn artifact_name_includes_epoch() {
+    fn package_name_normalizes_and_rejects_invalid_values() {
+        assert_eq!(package_name("My_App.Name").unwrap(), "my-app.name");
+        let error = package_name("-bad").unwrap_err().to_string();
+        assert!(error.contains("cannot be converted to an Arch package name"));
+    }
+
+    #[test]
+    fn artifact_name_includes_epoch_and_pkgrel() {
         assert_eq!(
-            pkg_artifact_name("myapp", NonZeroU32::new(2), "1.2.3", "x86_64"),
-            "myapp-2:1.2.3-1-x86_64.pkg.tar.zst"
+            pkg_artifact_name("myapp", NonZeroU32::new(2), "1.2.3", "2", "x86_64"),
+            "myapp-2:1.2.3-2-x86_64.pkg.tar.zst"
         );
         assert_eq!(
-            pkg_artifact_name("myapp", None, "1.2.3", "x86_64"),
+            pkg_artifact_name("myapp", None, "1.2.3", "1", "x86_64"),
             "myapp-1.2.3-1-x86_64.pkg.tar.zst"
         );
     }
 
     #[test]
-    fn pkgbuild_includes_epoch() {
-        let config = BuildConfig {
+    fn pkgbuild_includes_epoch_and_pkgrel() {
+        let mut config = BuildConfig {
             breadbox: test::breadbox_with_epoch(2),
             ..test::build_config()
         };
+        config.breadbox.formats.pkg.pkgrel = "3".to_string();
         let staged = test::staged_paths();
         let pkgbuild = pkgbuild(
             &config,
@@ -410,5 +540,108 @@ mod tests {
         .unwrap();
 
         assert!(pkgbuild.lines().any(|line| line == "epoch=2"));
+        assert!(pkgbuild.lines().any(|line| line == "pkgrel='3'"));
+    }
+
+    #[test]
+    fn config_validates_and_dedupes_relations() {
+        let config = Config {
+            extra_depends: vec!["glibc".to_string(), "glibc".to_string()],
+            optdepends: vec!["ffmpeg: media support".to_string()],
+            provides: vec!["myapp".to_string()],
+            conflicts: vec!["old-myapp".to_string()],
+            replaces: vec!["old-myapp".to_string()],
+            pkgrel: "1.2".to_string(),
+            namcap: false,
+        };
+        config.validate().unwrap();
+        assert_eq!(config.extra_depends(), vec!["glibc"]);
+        assert_eq!(config.optdepends(), vec!["ffmpeg: media support"]);
+
+        for pkgrel in ["-1", "abc", "1..2", "1.", ".1", "0", "01", "1.0", "1.01"] {
+            let bad = Config {
+                pkgrel: pkgrel.to_string(),
+                ..Config::default()
+            };
+            let error = bad.validate().unwrap_err().to_string();
+            assert!(
+                error.contains(
+                    "formats.pkg.pkgrel must be a positive integer release like 1 or 1.1"
+                ),
+                "unexpected error for {pkgrel}: {error}"
+            );
+        }
+
+        let bad = Config {
+            extra_depends: vec!["bad dep".to_string()],
+            optdepends: vec!["bad\nline".to_string()],
+            ..Config::default()
+        };
+        let error = bad.validate().unwrap_err().to_string();
+        assert!(error.contains("formats.pkg.extra-depends contains an invalid dependency clause"));
+        assert!(error.contains("formats.pkg.optdepends must not contain newlines"));
+    }
+
+    #[test]
+    fn pkgbuild_renders_relations_and_quotes_values() {
+        let mut config = crate::test::build_config();
+        let breadbox: crate::config::BreadboxConfig = toml::from_str(
+            r#"
+app-name = "Demo"
+description-short = "Demo app's build"
+homepage = "https://example.com"
+license-name = "MIT"
+publisher = "Alice <alice@example.com>"
+
+[linux]
+identifier = "com.example.demo"
+
+[formats.pkg]
+extra-depends = ["glibc", "glibc"]
+optdepends = ["ffmpeg: media support"]
+provides = ["demo-alt"]
+conflicts = ["demo-old"]
+replaces = ["demo-old"]
+"#,
+        )
+        .unwrap();
+        config.breadbox = breadbox;
+        let staged = test::staged_paths();
+
+        let pkgbuild = pkgbuild(
+            &config,
+            Path::new("/stage"),
+            &staged,
+            "myapp",
+            "1.2.3",
+            None,
+            "x86_64",
+        )
+        .unwrap();
+
+        assert!(pkgbuild.contains("pkgdesc='Demo app'\"'\"'s build'"));
+        assert!(pkgbuild.contains("depends=('glibc')"));
+        assert!(pkgbuild.contains("optdepends=('ffmpeg: media support')"));
+        assert!(pkgbuild.contains("provides=('demo-alt')"));
+        assert!(pkgbuild.contains("conflicts=('demo-old')"));
+        assert!(pkgbuild.contains("replaces=('demo-old')"));
+        assert_eq!(shell_quote("a'b"), "'a'\"'\"'b'");
+    }
+
+    #[test]
+    fn manifest_validation_rejects_invalid_pkg_version() {
+        let mut manifest = crate::test::manifest();
+        manifest.version = "1.2.3 beta".to_string();
+        let error = validate_pkg_manifest(&manifest).unwrap_err().to_string();
+        assert!(error.contains("cannot be converted to an Arch package version"));
+    }
+
+    #[test]
+    fn namcap_findings_counts_errors_and_warnings() {
+        let findings = namcap_findings(
+            "demo E: ELF file outside of a valid path ('opt/demo').\ndemo W: Referenced library 'libfoo.so' is an uninstalled dependency\nnote: ignored\n",
+        );
+        assert_eq!(findings.errors, 1);
+        assert_eq!(findings.warnings, 1);
     }
 }
