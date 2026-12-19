@@ -9,10 +9,12 @@ use serde::Deserialize;
 use crate::build_config::BuildConfig;
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
+use crate::install::CommonResolvedInstallFile;
 use crate::linux::desktop::DesktopEntries;
 use crate::linux::staging::StagedInstallFile;
 use crate::pipeline::BuildContext;
 use crate::validation::Validation;
+use crate::windows::registry::{self, RegistryValue};
 
 static COMPONENTS: &[Component] = &[browser_registration::SPEC, license::SPEC];
 
@@ -26,20 +28,19 @@ pub(crate) struct ComponentsConfig {
 type ValidateFn = fn(&BreadboxConfig, &Path, &[Format]) -> Result<()>;
 type PrepareFn = fn(&BuildConfig, &Path) -> Result<()>;
 type StageLinuxFn = fn(&BuildContext, &Path, &mut Vec<StagedInstallFile>) -> Result<()>;
+type WindowsFilesFn = fn(&BuildContext, &mut Vec<CommonResolvedInstallFile>) -> Result<()>;
+type WindowsRegistryFn = fn(&BuildContext, &mut Vec<RegistryValue>) -> Result<()>;
 type DesktopEntriesFn = fn(&BuildContext, &mut DesktopEntries) -> Result<()>;
 
 #[derive(Clone, Copy)]
 enum FormatSupport {
-    LinuxPackages,
-    #[allow(dead_code)]
-    Formats(&'static [Format]),
+    AnyPackage,
 }
 
 impl FormatSupport {
     fn supports(self, format: Format) -> bool {
         match self {
-            Self::LinuxPackages => format.is_linux_package(),
-            Self::Formats(formats) => formats.contains(&format),
+            Self::AnyPackage => format.is_linux_package() || format.is_windows_package(),
         }
     }
 }
@@ -51,6 +52,8 @@ struct Component {
     validate: Option<ValidateFn>,
     prepare: Option<PrepareFn>,
     stage_linux: Option<StageLinuxFn>,
+    windows_files: Option<WindowsFilesFn>,
+    windows_registry: Option<WindowsRegistryFn>,
     desktop_entries: Option<DesktopEntriesFn>,
 }
 
@@ -108,6 +111,31 @@ pub(crate) fn stage_linux(
         }
     }
     Ok(())
+}
+
+pub(crate) fn windows_files(context: &BuildContext) -> Result<Vec<CommonResolvedInstallFile>> {
+    let mut files = Vec::new();
+    let formats = std::slice::from_ref(&context.format);
+    for component in enabled_components(&context.config.breadbox.components, formats) {
+        if let Some(windows_files) = component.windows_files {
+            windows_files(context, &mut files)?;
+        }
+    }
+    Ok(files)
+}
+
+pub(crate) fn windows_registry(context: &BuildContext) -> Result<Vec<RegistryValue>> {
+    let mut entries = Vec::new();
+    let formats = std::slice::from_ref(&context.format);
+    for component in enabled_components(&context.config.breadbox.components, formats) {
+        if let Some(windows_registry) = component.windows_registry {
+            windows_registry(context, &mut entries)?;
+        }
+    }
+    for (index, entry) in entries.iter().enumerate() {
+        registry::validate_value(&format!("component.{index}"), entry)?;
+    }
+    Ok(entries)
 }
 
 pub(crate) fn desktop_entries(context: &BuildContext, entries: &mut DesktopEntries) -> Result<()> {

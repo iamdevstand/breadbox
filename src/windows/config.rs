@@ -1,14 +1,63 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::config::BreadboxConfig;
+use crate::project::resolve_path;
+use crate::validation::Validation;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct WindowsConfig {}
+pub struct WindowsConfig {
+    app_id: Option<String>,
+    icon: Option<String>,
+}
 
-pub fn validate(_config: &BreadboxConfig, _root: &Path) -> Result<()> {
-    Ok(())
+impl WindowsConfig {
+    pub(crate) fn app_id(&self) -> Result<&str> {
+        let id = trimmed(self.app_id.as_deref())
+            .ok_or_else(|| anyhow!("missing required config field: windows.app-id"))?;
+        if !is_guid(id) {
+            bail!("windows.app-id must be a GUID in 8-4-4-4-12 form");
+        }
+        Ok(id)
+    }
+
+    pub fn resolve_icon(&self, root: &Path) -> Result<Option<PathBuf>> {
+        let Some(value) = trimmed(self.icon.as_deref()) else {
+            return Ok(None);
+        };
+        let path = resolve_path(root, value);
+        if !path.is_file() {
+            bail!("windows.icon does not exist: {}", path.display());
+        }
+        let extension = path.extension().and_then(|value| value.to_str());
+        if !extension.is_some_and(|value| value.eq_ignore_ascii_case("ico")) {
+            bail!("windows.icon must be an .ico file");
+        }
+        Ok(Some(path))
+    }
+}
+
+pub fn validate(config: &BreadboxConfig, root: &Path) -> Result<()> {
+    let mut validation = Validation::new();
+    validation.check(config.windows.app_id().map(|_| ()));
+    validation.check(config.windows.resolve_icon(root).map(|_| ()));
+    validation.finish()
+}
+
+fn is_guid(value: &str) -> bool {
+    let value = value.trim();
+    let mut groups = value.split('-');
+    let lengths = [8, 4, 4, 4, 12];
+    lengths.into_iter().all(|length| {
+        groups.next().is_some_and(|group| {
+            group.len() == length && group.chars().all(|character| character.is_ascii_hexdigit())
+        })
+    }) && groups.next().is_none()
+}
+
+fn trimmed(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
 }

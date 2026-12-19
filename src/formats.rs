@@ -14,6 +14,7 @@ use crate::validation::Validation;
 
 mod appimage;
 mod deb;
+mod inno;
 mod pkg;
 mod raw;
 mod rpm;
@@ -25,13 +26,21 @@ pub(crate) use pkg::package_name as pkg_package_name;
 pub(crate) use rpm::package_name as rpm_package_name;
 pub(crate) use select::{CliFormatParser, resolve_cli_formats};
 
-static FORMATS: &[Format] = &[appimage::SPEC, deb::SPEC, pkg::SPEC, raw::SPEC, rpm::SPEC];
+static FORMATS: &[Format] = &[
+    appimage::SPEC,
+    deb::SPEC,
+    inno::SPEC,
+    pkg::SPEC,
+    raw::SPEC,
+    rpm::SPEC,
+];
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct FormatsConfig {
     allowed: Option<Vec<String>>,
     pub(crate) deb: deb::Config,
+    pub(crate) inno: inno::Config,
     pub(crate) pkg: pkg::Config,
     pub(crate) rpm: rpm::Config,
     pub(crate) raw: raw::Config,
@@ -139,6 +148,10 @@ impl Format {
         self.host == Host::Linux
     }
 
+    pub(crate) fn is_windows_package(self) -> bool {
+        self.host == Host::Windows
+    }
+
     pub(crate) fn build(self, context: &BuildContext) -> Result<PathBuf> {
         if !self.supports_host() {
             bail!(
@@ -227,7 +240,7 @@ pub(crate) fn has_linux_package(formats: &[Format]) -> bool {
 }
 
 pub(crate) fn has_windows_package(formats: &[Format]) -> bool {
-    formats.iter().any(|format| format.host == Host::Windows)
+    formats.iter().any(|format| format.is_windows_package())
 }
 
 pub(crate) fn host_supported_formats() -> Vec<Format> {

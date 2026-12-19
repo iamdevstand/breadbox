@@ -1,29 +1,27 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Result, bail};
 
 use crate::project::resolve_path;
 
-// Dead code for future format implementations
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub enum Dependency {
     Tool {
         name: &'static str,
         message: Option<&'static str>,
     },
-    EnvTool {
-        var: &'static str,
-        message: Option<&'static str>,
-    },
-    CommandProbe {
+    PreferredTool {
         label: &'static str,
-        program: &'static str,
-        args: &'static [&'static str],
-        needle: &'static str,
+        candidates: &'static [ToolCandidate],
         message: Option<&'static str>,
     },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ToolCandidate {
+    Env(&'static str),
+    ProgramFiles(&'static str, &'static str),
+    Program(&'static str),
 }
 
 pub(crate) const CARGO_MESSAGE: &str = "Install Rust with rustup: https://rustup.rs";
@@ -33,27 +31,26 @@ pub const CARGO: Dependency = Dependency::tool_with_message("cargo", CARGO_MESSA
 #[derive(Debug)]
 pub struct MissingDependency {
     pub label: String,
-    pub message: Option<&'static str>,
+    pub message: Option<String>,
+}
+
+impl MissingDependency {
+    fn with_error(mut self, error: String) -> Self {
+        self.message = Some(error);
+        self
+    }
 }
 
 impl std::fmt::Display for MissingDependency {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.message {
+        match &self.message {
             Some(message) => write!(f, "{} ({message})", self.label),
             None => write!(f, "{}", self.label),
         }
     }
 }
 
-#[allow(dead_code)]
 impl Dependency {
-    pub const fn tool(name: &'static str) -> Self {
-        Self::Tool {
-            name,
-            message: None,
-        }
-    }
-
     pub const fn tool_with_message(name: &'static str, message: &'static str) -> Self {
         Self::Tool {
             name,
@@ -61,85 +58,42 @@ impl Dependency {
         }
     }
 
-    pub const fn env_tool(var: &'static str) -> Self {
-        Self::EnvTool { var, message: None }
-    }
-
-    pub const fn env_tool_with_message(var: &'static str, message: &'static str) -> Self {
-        Self::EnvTool {
-            var,
-            message: Some(message),
-        }
-    }
-
-    pub const fn command_probe(
+    pub const fn preferred_tool_with_message(
         label: &'static str,
-        program: &'static str,
-        args: &'static [&'static str],
-        needle: &'static str,
-    ) -> Self {
-        Self::CommandProbe {
-            label,
-            program,
-            args,
-            needle,
-            message: None,
-        }
-    }
-
-    pub const fn command_probe_with_message(
-        label: &'static str,
-        program: &'static str,
-        args: &'static [&'static str],
-        needle: &'static str,
+        candidates: &'static [ToolCandidate],
         message: &'static str,
     ) -> Self {
-        Self::CommandProbe {
+        Self::PreferredTool {
             label,
-            program,
-            args,
-            needle,
+            candidates,
             message: Some(message),
         }
     }
 
-    pub fn label(self, root: &Path) -> String {
+    pub fn label(self) -> String {
         match self {
             Self::Tool { name, .. } => name.to_string(),
-            Self::EnvTool { var, .. } => match std::env::var_os(var) {
-                Some(value) if !value.is_empty() => resolve_path(root, PathBuf::from(value))
-                    .display()
-                    .to_string(),
-                _ => format!("${var}"),
-            },
-            Self::CommandProbe { label, .. } => label.to_string(),
+            Self::PreferredTool { label, .. } => label.to_string(),
         }
     }
 
     pub const fn message(self) -> Option<&'static str> {
         match self {
-            Self::Tool { message, .. }
-            | Self::EnvTool { message, .. }
-            | Self::CommandProbe { message, .. } => message,
+            Self::Tool { message, .. } | Self::PreferredTool { message, .. } => message,
         }
     }
 
     pub fn is_available(self, root: &Path) -> bool {
-        match self {
+        self.availability(root).is_ok_and(|available| available)
+    }
+
+    pub fn availability(self, root: &Path) -> Result<bool> {
+        Ok(match self {
             Self::Tool { name, .. } => tool_available(root, name),
-            Self::EnvTool { var, .. } => match std::env::var_os(var) {
-                Some(value) if !value.is_empty() => {
-                    resolve_path(root, PathBuf::from(value)).is_file()
-                }
-                _ => false,
-            },
-            Self::CommandProbe {
-                program,
-                args,
-                needle,
-                ..
-            } => command_probe_available(program, args, needle),
-        }
+            Self::PreferredTool { candidates, .. } => {
+                preferred_tool_path(root, candidates)?.is_some()
+            }
+        })
     }
 }
 
@@ -148,17 +102,25 @@ pub fn missing(root: &Path, dependencies: &[Dependency]) -> Vec<MissingDependenc
     let mut result = Vec::new();
 
     for dependency in dependencies {
-        let label = dependency.label(root);
+        let label = dependency.label();
         if seen.contains(&label) {
             continue;
         }
         seen.push(label.clone());
 
-        if !dependency.is_available(root) {
-            result.push(MissingDependency {
+        match dependency.availability(root) {
+            Ok(true) => {}
+            Ok(false) => result.push(MissingDependency {
                 label,
-                message: dependency.message(),
-            });
+                message: dependency.message().map(str::to_string),
+            }),
+            Err(error) => result.push(
+                MissingDependency {
+                    label,
+                    message: None,
+                }
+                .with_error(error.to_string()),
+            ),
         }
     }
 
@@ -185,31 +147,82 @@ pub fn require(root: &Path, dependencies: &[Dependency]) -> Result<()> {
     )
 }
 
-fn tool_available(root: &Path, name: &str) -> bool {
-    if name.contains(std::path::MAIN_SEPARATOR) {
-        return is_executable_file(&resolve_path(root, name));
+pub fn preferred_tool_path(root: &Path, candidates: &[ToolCandidate]) -> Result<Option<PathBuf>> {
+    for candidate in candidates {
+        if let Some(path) = candidate.resolve(root) {
+            return Ok(Some(path));
+        }
+        if let ToolCandidate::Env(var) = candidate
+            && let Some(value) = std::env::var_os(var)
+            && !value.is_empty()
+        {
+            bail!("{var} is set but does not point to an executable file");
+        }
     }
 
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
+    Ok(None)
+}
+
+impl ToolCandidate {
+    fn resolve(self, root: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Env(var) => env_tool_path(root, var),
+            Self::ProgramFiles(var, relative) => {
+                program_files_path(var, relative).filter(|path| is_executable_file(path))
+            }
+            Self::Program(name) => find_tool(root, name),
+        }
+    }
+}
+
+fn env_tool_path(root: &Path, var: &str) -> Option<PathBuf> {
+    let value = std::env::var_os(var)?;
+    if value.is_empty() {
+        return None;
+    }
+    let path = resolve_path(root, PathBuf::from(value));
+    is_executable_file(&path).then_some(path)
+}
+
+fn program_files_path(var: &str, relative: &str) -> Option<PathBuf> {
+    let base = std::env::var_os(var)?;
+    if base.is_empty() {
+        return None;
+    }
+    Some(Path::new(&base).join(relative))
+}
+
+fn find_tool(root: &Path, name: &str) -> Option<PathBuf> {
+    if name.contains(std::path::MAIN_SEPARATOR) {
+        let path = resolve_path(root, name);
+        return is_executable_file(&path).then_some(path);
+    }
+
+    let path = std::env::var_os("PATH")?;
 
     #[cfg(windows)]
     let extensions = pathextensions();
 
-    std::env::split_paths(&path).any(|directory| {
+    for directory in std::env::split_paths(&path) {
+        let candidate = directory.join(name);
+        if is_executable_file(&candidate) {
+            return Some(candidate);
+        }
+
         #[cfg(windows)]
-        {
-            is_executable_file(&directory.join(name))
-                || extensions.iter().any(|extension| {
-                    is_executable_file(&directory.join(format!("{name}{extension}")))
-                })
+        for extension in &extensions {
+            let candidate = directory.join(format!("{name}{extension}"));
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
         }
-        #[cfg(not(windows))]
-        {
-            is_executable_file(&directory.join(name))
-        }
-    })
+    }
+
+    None
+}
+
+fn tool_available(root: &Path, name: &str) -> bool {
+    find_tool(root, name).is_some()
 }
 
 #[cfg(windows)]
@@ -234,14 +247,4 @@ fn is_executable_file(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn is_executable_file(path: &Path) -> bool {
     path.is_file()
-}
-
-fn command_probe_available(program: &str, args: &[&str], needle: &str) -> bool {
-    Command::new(program)
-        .args(args)
-        .output()
-        .map(|output| {
-            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(needle)
-        })
-        .unwrap_or(false)
 }

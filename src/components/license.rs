@@ -7,10 +7,12 @@ use serde::Deserialize;
 use crate::components::{Component, ComponentsConfig, FormatSupport};
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
+use crate::install::{CommonResolvedInstallFile, InstallSourceKind};
 use crate::linux::install::{self, FileRole};
 use crate::linux::staging::{self, StagedInstallFile};
 use crate::pipeline::BuildContext;
 use crate::project::resolve_path;
+use crate::windows::install as windows_install;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -18,12 +20,34 @@ pub(crate) struct Config {
     license_file: Option<String>,
 }
 
+impl Config {
+    pub(crate) fn resolve_file(&self, root: &Path) -> Result<Option<PathBuf>> {
+        let Some(value) = self.license_file.as_deref() else {
+            return Ok(None);
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            bail!("components.license.license-file must not be empty");
+        }
+        let source = resolve_path(root, Path::new(value));
+        if !source.is_file() {
+            bail!(
+                "components.license.license-file does not exist: {}",
+                source.display()
+            );
+        }
+        Ok(Some(source))
+    }
+}
+
 pub(super) const SPEC: Component = Component {
     enabled,
-    format_support: FormatSupport::LinuxPackages,
+    format_support: FormatSupport::AnyPackage,
     validate: Some(validate),
     prepare: None,
     stage_linux: Some(stage_linux),
+    windows_files: Some(windows_files),
+    windows_registry: None,
     desktop_entries: None,
 };
 
@@ -32,8 +56,7 @@ fn enabled(components: &ComponentsConfig) -> bool {
 }
 
 fn validate(config: &BreadboxConfig, root: &Path, _formats: &[Format]) -> Result<()> {
-    let _ = resolve_license_file(&config.components.license, root)?;
-    Ok(())
+    config.components.license.resolve_file(root).map(|_| ())
 }
 
 fn stage_linux(
@@ -42,8 +65,11 @@ fn stage_linux(
     files: &mut Vec<StagedInstallFile>,
 ) -> Result<()> {
     let config = context.config;
-    let Some(source) =
-        resolve_license_file(&config.breadbox.components.license, &config.project_root)?
+    let Some(source) = config
+        .breadbox
+        .components
+        .license
+        .resolve_file(&config.project_root)?
     else {
         return Ok(());
     };
@@ -83,20 +109,27 @@ fn stage_linux(
     Ok(())
 }
 
-fn resolve_license_file(config: &Config, root: &Path) -> Result<Option<PathBuf>> {
-    let Some(value) = config.license_file.as_deref() else {
-        return Ok(None);
+fn windows_files(context: &BuildContext, files: &mut Vec<CommonResolvedInstallFile>) -> Result<()> {
+    let config = context.config;
+    let Some(source) = config
+        .breadbox
+        .components
+        .license
+        .resolve_file(&config.project_root)?
+    else {
+        return Ok(());
     };
-    let value = value.trim();
-    if value.is_empty() {
-        bail!("components.license.license-file is required");
-    }
-    let source = resolve_path(root, Path::new(value));
-    if !source.is_file() {
-        bail!(
-            "components.license.license-file does not exist: {}",
-            source.display()
-        );
-    }
-    Ok(Some(source))
+    let Some(name) = source.file_name() else {
+        bail!("components.license.license-file has no filename");
+    };
+
+    windows_install::push(
+        files,
+        "license",
+        &source,
+        Path::new(name),
+        InstallSourceKind::File,
+        false,
+    )?;
+    Ok(())
 }

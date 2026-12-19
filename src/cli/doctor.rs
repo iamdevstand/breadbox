@@ -44,7 +44,7 @@ impl DoctorArgs {
         output::dependency_header();
         let mut seen = Vec::new();
         for dependency in &required {
-            let label = dependency.label(project_root);
+            let label = dependency.label();
             if seen.contains(&label) {
                 continue;
             }

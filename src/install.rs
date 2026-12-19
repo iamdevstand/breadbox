@@ -19,6 +19,7 @@ pub(crate) use target::InstallTarget;
 #[serde(default, rename_all = "kebab-case")]
 pub struct InstallConfig {
     pub linux: Option<crate::linux::install::InstallFiles>,
+    pub windows: Option<crate::windows::install::InstallFiles>,
     #[serde(flatten)]
     targets: BTreeMap<String, toml::Value>,
 }
@@ -26,6 +27,7 @@ pub struct InstallConfig {
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedInstall {
     linux: Vec<crate::linux::install::ResolvedInstallFile>,
+    windows: Vec<CommonResolvedInstallFile>,
 }
 
 impl ResolvedInstall {
@@ -40,6 +42,13 @@ impl ResolvedInstall {
                     };
                     resolved.linux =
                         crate::linux::install::resolve_files(root, target, files, formats)?;
+                }
+                "windows" => {
+                    let Some(files) = config.windows.as_ref() else {
+                        continue;
+                    };
+                    resolved.windows =
+                        crate::windows::install::resolve_files(root, target, files, formats)?;
                 }
                 other => bail!("install target '{other}' has no resolver"),
             }
@@ -59,11 +68,24 @@ impl ResolvedInstall {
             })
             .collect()
     }
+
+    pub fn windows_files_for(&self, format: Format) -> Vec<&CommonResolvedInstallFile> {
+        self.windows
+            .iter()
+            .filter(|file| match &file.formats {
+                Some(formats) => formats.contains(&format),
+                None => true,
+            })
+            .collect()
+    }
 }
 
 impl InstallConfig {
     pub fn validate(&self) -> Result<()> {
         if let Some(files) = &self.linux {
+            files.validate()?;
+        }
+        if let Some(files) = &self.windows {
             files.validate()?;
         }
         Ok(())
