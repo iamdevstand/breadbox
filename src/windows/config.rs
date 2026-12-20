@@ -7,11 +7,24 @@ use crate::config::BreadboxConfig;
 use crate::project::resolve_path;
 use crate::validation::Validation;
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct WindowsConfig {
     app_id: Option<String>,
     icon: Option<String>,
+    allow_desktop_shortcut: bool,
+    allow_start_menu_shortcut: bool,
+}
+
+impl Default for WindowsConfig {
+    fn default() -> Self {
+        Self {
+            app_id: None,
+            icon: None,
+            allow_desktop_shortcut: false,
+            allow_start_menu_shortcut: true,
+        }
+    }
 }
 
 impl WindowsConfig {
@@ -37,6 +50,14 @@ impl WindowsConfig {
             bail!("windows.icon must be an .ico file");
         }
         Ok(Some(path))
+    }
+
+    pub(crate) fn allow_desktop_shortcut(&self) -> bool {
+        self.allow_desktop_shortcut
+    }
+
+    pub(crate) fn allow_start_menu_shortcut(&self) -> bool {
+        self.allow_start_menu_shortcut
     }
 }
 

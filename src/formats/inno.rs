@@ -490,24 +490,39 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         String::new(),
         "[Languages]".to_string(),
         "Name: \"english\"; MessagesFile: \"compiler:Default.isl\"".to_string(),
-        String::new(),
-        "[Tasks]".to_string(),
-        "Name: \"desktopicon\"; Description: \"{cm:CreateDesktopIcon}\"; GroupDescription: \"{cm:AdditionalIcons}\"; Flags: unchecked".to_string(),
-        String::new(),
-        "[Icons]".to_string(),
-        format!(
-            "Name: \"{{autoprograms}}\\{}\"; Filename: \"{{app}}\\bin\\{}\"",
-            escape_inno_literal(app_name),
-            escape_inno_literal(&exe_name)
-        ),
-        format!(
-            "Name: \"{{autodesktop}}\\{}\"; Filename: \"{{app}}\\bin\\{}\"; Tasks: desktopicon",
-            escape_inno_literal(app_name),
-            escape_inno_literal(&exe_name)
-        ),
-        String::new(),
-        "[Files]".to_string(),
     ]);
+
+    let desktop_shortcut = config.breadbox.windows.allow_desktop_shortcut();
+    let start_menu_shortcut = config.breadbox.windows.allow_start_menu_shortcut();
+    if start_menu_shortcut || desktop_shortcut {
+        lines.extend([String::new(), "[Tasks]".to_string()]);
+        if start_menu_shortcut {
+            lines.push("Name: \"startmenuicon\"; Description: \"Create a Start Menu shortcut\"; GroupDescription: \"{cm:AdditionalIcons}\"".to_string());
+        }
+        if desktop_shortcut {
+            lines.push("Name: \"desktopicon\"; Description: \"{cm:CreateDesktopIcon}\"; GroupDescription: \"{cm:AdditionalIcons}\"; Flags: unchecked".to_string());
+        }
+    }
+
+    if start_menu_shortcut || desktop_shortcut {
+        lines.extend([String::new(), "[Icons]".to_string()]);
+        if start_menu_shortcut {
+            lines.push(format!(
+                "Name: \"{{autoprograms}}\\{}\"; Filename: \"{{app}}\\bin\\{}\"; Tasks: startmenuicon",
+                escape_inno_literal(app_name),
+                escape_inno_literal(&exe_name)
+            ));
+        }
+        if desktop_shortcut {
+            lines.push(format!(
+                "Name: \"{{autodesktop}}\\{}\"; Filename: \"{{app}}\\bin\\{}\"; Tasks: desktopicon",
+                escape_inno_literal(app_name),
+                escape_inno_literal(&exe_name)
+            ));
+        }
+    }
+
+    lines.extend([String::new(), "[Files]".to_string()]);
 
     for entry in &plan.entries {
         lines.push(file_line(entry)?);
