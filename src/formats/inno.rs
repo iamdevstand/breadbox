@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -11,7 +11,7 @@ use crate::components;
 use crate::config::BreadboxConfig;
 use crate::dependencies::{Dependency, ToolCandidate, preferred_tool_path};
 use crate::formats::{Format, Host};
-use crate::install::{CommonResolvedInstallFile, InstallSourceKind};
+use crate::install::InstallSourceKind;
 use crate::pipeline::{self, BuildContext};
 use crate::project::resolve_path;
 use crate::validation::Validation;
@@ -167,211 +167,31 @@ fn install_plan(context: &BuildContext) -> Result<InstallPlan> {
     let binary_destination =
         PathBuf::from("bin").join(format!("{}.exe", config.manifest.binary_name));
     let mut entries = Vec::new();
-    add_file(
+    windows_install::push(
         &mut entries,
-        binary.to_path_buf(),
-        binary_destination.clone(),
-        false,
         "binary",
+        binary,
+        &binary_destination,
+        InstallSourceKind::File,
+        false,
     )?;
-
-    let component_files = components::windows_files(context)?;
-    for file in &component_files {
-        add_install_file(&mut entries, file)?;
-    }
-
+    entries.extend(components::windows_files(context)?);
     for file in config.resolved.windows_files_for(context.format) {
-        add_install_file(&mut entries, file)?;
+        entries.push((*file).clone());
     }
+    windows_install::normalize_entries(&mut entries)?;
 
     Ok(InstallPlan {
         binary_destination,
-        entries,
+        entries: entries
+            .into_iter()
+            .map(|entry| InstallEntry {
+                source: entry.common.source,
+                destination: entry.common.destination,
+                kind: entry.common.kind,
+            })
+            .collect(),
     })
-}
-
-fn add_install_file(
-    entries: &mut Vec<InstallEntry>,
-    file: &CommonResolvedInstallFile,
-) -> Result<()> {
-    match file.kind {
-        InstallSourceKind::File => add_file(
-            entries,
-            file.source.clone(),
-            file.destination.clone(),
-            file.force,
-            &file.id,
-        ),
-        InstallSourceKind::Dir => add_dir(
-            entries,
-            file.source.clone(),
-            file.destination.clone(),
-            file.force,
-            &file.id,
-        ),
-    }
-}
-
-fn add_file(
-    entries: &mut Vec<InstallEntry>,
-    source: PathBuf,
-    destination: PathBuf,
-    force: bool,
-    id: &str,
-) -> Result<()> {
-    let destination = normalize_destination(&destination, id)?;
-
-    if let Some(index) = entries
-        .iter()
-        .position(|entry| same_destination(&entry.destination, &destination))
-    {
-        match entries[index].kind {
-            InstallSourceKind::File if force => {
-                entries.remove(index);
-            }
-            InstallSourceKind::File => {
-                bail!(
-                    "install file '{id}' would overwrite an already declared file: {}. Set force = true to overwrite",
-                    destination.display()
-                );
-            }
-            InstallSourceKind::Dir => {
-                bail!(
-                    "install file '{id}' cannot replace an already declared directory with a file: {}",
-                    destination.display()
-                );
-            }
-        }
-    }
-
-    if let Some(entry) = entries.iter().find(|entry| {
-        entry.kind == InstallSourceKind::Dir && is_ancestor(&entry.destination, &destination)
-    }) {
-        bail!(
-            "install file '{id}' cannot be installed below an already declared directory: {}. Declare a more specific directory or file entry instead",
-            entry.destination.display()
-        );
-    }
-
-    if let Some(entry) = entries.iter().find(|entry| {
-        entry.kind == InstallSourceKind::File && is_ancestor(&entry.destination, &destination)
-    }) {
-        bail!(
-            "install file '{id}' cannot be installed below an already declared file: {}",
-            entry.destination.display()
-        );
-    }
-
-    if let Some(entry) = entries
-        .iter()
-        .find(|entry| is_ancestor(&destination, &entry.destination))
-    {
-        bail!(
-            "install file '{id}' cannot be installed at a path that contains an already declared entry: {}",
-            entry.destination.display()
-        );
-    }
-
-    entries.push(InstallEntry {
-        source,
-        destination,
-        kind: InstallSourceKind::File,
-    });
-    Ok(())
-}
-
-fn add_dir(
-    entries: &mut Vec<InstallEntry>,
-    source: PathBuf,
-    destination: PathBuf,
-    force: bool,
-    id: &str,
-) -> Result<()> {
-    let destination = normalize_destination(&destination, id)?;
-
-    if let Some(index) = entries
-        .iter()
-        .position(|entry| same_destination(&entry.destination, &destination))
-    {
-        match entries[index].kind {
-            InstallSourceKind::Dir if force => {
-                entries.remove(index);
-            }
-            InstallSourceKind::Dir => {
-                bail!(
-                    "install file '{id}' would duplicate an already declared directory: {}. Set force = true to replace it",
-                    destination.display()
-                );
-            }
-            InstallSourceKind::File => {
-                bail!(
-                    "install file '{id}' cannot replace an already declared file with a directory: {}",
-                    destination.display()
-                );
-            }
-        }
-    }
-
-    if let Some(entry) = entries.iter().find(|entry| {
-        entry.kind == InstallSourceKind::File && is_ancestor(&entry.destination, &destination)
-    }) {
-        bail!(
-            "install file '{id}' cannot be installed below an already declared file: {}",
-            entry.destination.display()
-        );
-    }
-
-    if let Some(entry) = entries
-        .iter()
-        .find(|entry| is_ancestor(&destination, &entry.destination))
-    {
-        if !force {
-            bail!(
-                "install file '{id}' would overwrite an already declared entry: {}. Set force = true to overwrite",
-                entry.destination.display()
-            );
-        }
-        entries.retain(|entry| !is_ancestor(&destination, &entry.destination));
-    }
-
-    entries.push(InstallEntry {
-        source,
-        destination,
-        kind: InstallSourceKind::Dir,
-    });
-    Ok(())
-}
-
-fn same_destination(left: &Path, right: &Path) -> bool {
-    destination_key(left) == destination_key(right)
-}
-
-fn is_ancestor(ancestor: &Path, path: &Path) -> bool {
-    let ancestor = destination_key(ancestor);
-    let path = destination_key(path);
-    path != ancestor && path.starts_with(&ancestor)
-}
-
-fn destination_key(path: &Path) -> PathBuf {
-    PathBuf::from(path.to_string_lossy().to_lowercase())
-}
-
-fn normalize_destination(path: &Path, id: &str) -> Result<PathBuf> {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => normalized.push(part),
-            Component::CurDir => {}
-            _ => bail!(
-                "install file '{id}' has invalid Windows destination: {}",
-                path.display()
-            ),
-        }
-    }
-    if normalized.as_os_str().is_empty() {
-        bail!("install file '{id}' has empty destination");
-    }
-    Ok(normalized)
 }
 
 fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {

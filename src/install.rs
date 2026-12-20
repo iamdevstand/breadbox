@@ -27,7 +27,7 @@ pub struct InstallConfig {
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedInstall {
     linux: Vec<crate::linux::install::ResolvedInstallFile>,
-    windows: Vec<CommonResolvedInstallFile>,
+    windows: Vec<crate::windows::install::ResolvedInstallFile>,
 }
 
 impl ResolvedInstall {
@@ -69,10 +69,13 @@ impl ResolvedInstall {
             .collect()
     }
 
-    pub fn windows_files_for(&self, format: Format) -> Vec<&CommonResolvedInstallFile> {
+    pub fn windows_files_for(
+        &self,
+        format: Format,
+    ) -> Vec<&crate::windows::install::ResolvedInstallFile> {
         self.windows
             .iter()
-            .filter(|file| match &file.formats {
+            .filter(|file| match &file.common.formats {
                 Some(formats) => formats.contains(&format),
                 None => true,
             })

@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::components::{Component, ComponentsConfig, FormatSupport};
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
-use crate::install::{CommonResolvedInstallFile, InstallSourceKind};
+use crate::install::InstallSourceKind;
 use crate::linux::install::{self, FileRole};
 use crate::linux::staging::{self, StagedInstallFile};
 use crate::pipeline::BuildContext;
@@ -109,7 +109,10 @@ fn stage_linux(
     Ok(())
 }
 
-fn windows_files(context: &BuildContext, files: &mut Vec<CommonResolvedInstallFile>) -> Result<()> {
+fn windows_files(
+    context: &BuildContext,
+    files: &mut Vec<windows_install::ResolvedInstallFile>,
+) -> Result<()> {
     let config = context.config;
     let Some(source) = config
         .breadbox

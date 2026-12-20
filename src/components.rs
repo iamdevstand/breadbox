@@ -9,11 +9,11 @@ use serde::Deserialize;
 use crate::build_config::BuildConfig;
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
-use crate::install::CommonResolvedInstallFile;
 use crate::linux::desktop::DesktopEntries;
 use crate::linux::staging::StagedInstallFile;
 use crate::pipeline::BuildContext;
 use crate::validation::Validation;
+use crate::windows::install::ResolvedInstallFile;
 use crate::windows::registry::{self, RegistryValue};
 
 static COMPONENTS: &[Component] = &[browser_registration::SPEC, license::SPEC];
@@ -28,7 +28,7 @@ pub(crate) struct ComponentsConfig {
 type ValidateFn = fn(&BreadboxConfig, &Path, &[Format]) -> Result<()>;
 type PrepareFn = fn(&BuildConfig, &Path) -> Result<()>;
 type StageLinuxFn = fn(&BuildContext, &Path, &mut Vec<StagedInstallFile>) -> Result<()>;
-type WindowsFilesFn = fn(&BuildContext, &mut Vec<CommonResolvedInstallFile>) -> Result<()>;
+type WindowsFilesFn = fn(&BuildContext, &mut Vec<ResolvedInstallFile>) -> Result<()>;
 type WindowsRegistryFn = fn(&BuildContext, &mut Vec<RegistryValue>) -> Result<()>;
 type DesktopEntriesFn = fn(&BuildContext, &mut DesktopEntries) -> Result<()>;
 
@@ -113,7 +113,7 @@ pub(crate) fn stage_linux(
     Ok(())
 }
 
-pub(crate) fn windows_files(context: &BuildContext) -> Result<Vec<CommonResolvedInstallFile>> {
+pub(crate) fn windows_files(context: &BuildContext) -> Result<Vec<ResolvedInstallFile>> {
     let mut files = Vec::new();
     let formats = std::slice::from_ref(&context.format);
     for component in enabled_components(&context.config.breadbox.components, formats) {
