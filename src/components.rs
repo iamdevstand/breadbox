@@ -2,9 +2,10 @@ mod browser_registration;
 mod license;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use crate::build_config::BuildConfig;
@@ -50,6 +51,7 @@ impl FormatSupport {
 
 #[derive(Clone, Copy)]
 struct Component {
+    name: &'static str,
     enabled: fn(&ComponentsConfig) -> bool,
     format_support: FormatSupport,
     validate: Option<ValidateFn>,
@@ -62,6 +64,15 @@ struct Component {
 }
 
 impl Component {
+    fn temp(&self, temp: &Path) -> PathBuf {
+        assert!(
+            self.prepare.is_some(),
+            "component '{}' has no prepare hook",
+            self.name
+        );
+        temp.join("components").join(self.name)
+    }
+
     fn is_enabled(&self, components: &ComponentsConfig, formats: &[Format]) -> bool {
         (self.enabled)(components) && self.supports_any(formats)
     }
@@ -96,9 +107,14 @@ pub(crate) fn validate(config: &BreadboxConfig, root: &Path, formats: &[Format])
 
 pub(crate) fn prepare(config: &BuildConfig, temp: &Path) -> Result<()> {
     for component in enabled_components(&config.breadbox.components, &config.formats) {
-        if let Some(prepare) = component.prepare {
-            prepare(config, temp)?;
-        }
+        let Some(prepare) = component.prepare else {
+            continue;
+        };
+        let dir = component.temp(temp);
+        fs::create_dir_all(&dir).with_context(|| {
+            format!("cannot create component temp directory: {}", dir.display())
+        })?;
+        prepare(config, &dir)?;
     }
     Ok(())
 }

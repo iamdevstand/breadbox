@@ -41,6 +41,7 @@ impl Config {
 }
 
 pub(super) const SPEC: Component = Component {
+    name: "license",
     enabled,
     format_support: FormatSupport::AnyPackage,
     validate: Some(validate),

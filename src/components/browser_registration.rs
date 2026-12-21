@@ -16,6 +16,7 @@ pub(crate) struct Config {
 }
 
 pub(super) const SPEC: Component = Component {
+    name: "browser-registration",
     enabled,
     format_support: FormatSupport::AnyPackage,
     validate: None,
