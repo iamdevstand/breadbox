@@ -23,6 +23,7 @@ pub(super) const SPEC: Component = Component {
     stage_linux: None,
     windows_files: None,
     windows_registry: Some(windows_registry),
+    windows_features: None,
     desktop_entries: Some(desktop_entries),
 };
 
@@ -208,6 +209,7 @@ fn push(
         value,
         kind: RegistryValueKind::String,
         flags: flags.to_vec(),
+        feature: None,
     });
 }
 

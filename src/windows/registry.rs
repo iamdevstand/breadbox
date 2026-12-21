@@ -120,9 +120,27 @@ pub(crate) struct RegistryValue {
     pub(crate) kind: RegistryValueKind,
     #[serde(default)]
     pub(crate) flags: Vec<RegistryFlag>,
+    #[serde(default)]
+    pub(crate) feature: Option<String>,
+}
+
+impl RegistryValue {
+    pub(crate) fn feature(&self) -> Option<&str> {
+        self.feature
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    }
 }
 
 pub(crate) fn validate_value(id: &str, value: &RegistryValue) -> Result<()> {
+    if value
+        .feature
+        .as_deref()
+        .is_some_and(|feature| feature.trim().is_empty())
+    {
+        bail!("install.windows.registry.{id} has empty feature");
+    }
     validate_line(
         &format!("install.windows.registry.{id} subkey"),
         &value.subkey,
@@ -253,6 +271,7 @@ pub(crate) fn install_marker(
         value: RegistryValueData::Text(format.to_string()),
         kind: RegistryValueKind::String,
         flags: vec![RegistryFlag::UninsDeleteValue],
+        feature: None,
     }
 }
 

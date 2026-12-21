@@ -11,6 +11,10 @@ use crate::install::{
 };
 use crate::validation::Validation;
 
+use super::feature::{
+    self as windows_feature, WindowsFeature, ensure_feature_defined, merge_features,
+    validate_features,
+};
 use super::registry::{self, RegistryValue};
 
 pub(crate) static TARGET: InstallTarget = InstallTarget::new("windows", validate_destination);
@@ -18,6 +22,7 @@ pub(crate) static TARGET: InstallTarget = InstallTarget::new("windows", validate
 #[derive(Debug, Clone)]
 pub struct ResolvedInstallFile {
     pub common: CommonResolvedInstallFile,
+    pub feature: Option<String>,
 }
 
 pub(crate) fn push(
@@ -27,6 +32,7 @@ pub(crate) fn push(
     destination: &Path,
     kind: InstallSourceKind,
     force: bool,
+    feature: Option<&str>,
 ) -> Result<()> {
     let destination = destination
         .to_str()
@@ -52,6 +58,10 @@ pub(crate) fn push(
             force,
             formats: None,
         },
+        feature: feature
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
     });
     Ok(())
 }
@@ -63,6 +73,8 @@ pub struct InstallFiles {
     files: BTreeMap<String, InstallFile>,
     #[serde(default)]
     registry: BTreeMap<String, RegistryValue>,
+    #[serde(default)]
+    features: BTreeMap<String, WindowsFeature>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -70,18 +82,65 @@ pub struct InstallFiles {
 struct InstallFile {
     #[serde(flatten)]
     common: CommonInstallFile,
+    #[serde(default)]
+    feature: Option<String>,
 }
 
 impl InstallFiles {
     pub fn validate(&self) -> Result<()> {
         let mut validation = Validation::new();
+        validation.check(validate_features(&self.features));
         for (id, file) in &self.files {
             validation.check(validate_common_file(id, &file.common, TARGET, None).map(|_| ()));
+            if file
+                .feature
+                .as_deref()
+                .is_some_and(|feature| feature.trim().is_empty())
+            {
+                validation.push(anyhow::anyhow!(
+                    "install.windows.files.{id} has empty feature"
+                ));
+            }
         }
         for (id, value) in &self.registry {
             validation.check(registry::validate_value(id, value));
         }
         validation.finish()
+    }
+
+    pub(crate) fn validate_feature_refs(
+        &self,
+        features: &BTreeMap<String, WindowsFeature>,
+    ) -> Result<()> {
+        let mut validation = Validation::new();
+        for (id, file) in &self.files {
+            if let Some(feature) = file
+                .feature
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                validation.check(ensure_feature_defined(
+                    features,
+                    feature,
+                    &format!("install.windows.files.{id}"),
+                ));
+            }
+        }
+        for (id, value) in &self.registry {
+            if let Some(feature) = value.feature() {
+                validation.check(ensure_feature_defined(
+                    features,
+                    feature,
+                    &format!("install.windows.registry.{id}"),
+                ));
+            }
+        }
+        validation.finish()
+    }
+
+    pub(crate) fn features(&self) -> &BTreeMap<String, WindowsFeature> {
+        &self.features
     }
 
     pub(crate) fn registry(&self) -> &BTreeMap<String, RegistryValue> {
@@ -101,11 +160,51 @@ pub fn resolve_files(
         else {
             continue;
         };
+        let feature = file
+            .feature
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|feature| {
+                windows_feature::canonical_feature_id(files.features(), feature)
+                    .unwrap_or(feature)
+                    .to_owned()
+            });
         resolved.push(ResolvedInstallFile {
             common: resolve_common_file(root, target, id, &file.common, validated)?,
+            feature,
         });
     }
     Ok(resolved)
+}
+
+pub(crate) fn effective_features(
+    config: &crate::config::BreadboxConfig,
+    formats: &[Format],
+) -> Result<BTreeMap<String, WindowsFeature>> {
+    let mut features = config
+        .install
+        .windows
+        .as_ref()
+        .map(|files| files.features().clone())
+        .unwrap_or_default();
+    validate_features(&features)?;
+    merge_features(
+        &mut features,
+        crate::components::windows_features(config, formats)?,
+    )?;
+    Ok(features)
+}
+
+pub(crate) fn validate_feature_refs(
+    config: &crate::config::BreadboxConfig,
+    formats: &[Format],
+) -> Result<()> {
+    let features = effective_features(config, formats)?;
+    match config.install.windows.as_ref() {
+        Some(files) => files.validate_feature_refs(&features),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn normalize_entries(entries: &mut Vec<ResolvedInstallFile>) -> Result<()> {

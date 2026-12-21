@@ -48,6 +48,7 @@ pub(super) const SPEC: Component = Component {
     stage_linux: Some(stage_linux),
     windows_files: Some(windows_files),
     windows_registry: None,
+    windows_features: None,
     desktop_entries: None,
 };
 
@@ -133,6 +134,7 @@ fn windows_files(
         Path::new(name),
         InstallSourceKind::File,
         false,
+        None,
     )?;
     Ok(())
 }

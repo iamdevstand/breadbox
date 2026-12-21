@@ -231,6 +231,9 @@ pub(crate) fn validate_config(
     }
     if has_windows_package(formats) {
         validation.check(crate::windows::config::validate(config, root));
+        validation.check(crate::windows::install::validate_feature_refs(
+            config, formats,
+        ));
     }
     validation.finish()
 }

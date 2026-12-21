@@ -1,6 +1,7 @@
 mod browser_registration;
 mod license;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Result;
@@ -13,6 +14,7 @@ use crate::linux::desktop::DesktopEntries;
 use crate::linux::staging::StagedInstallFile;
 use crate::pipeline::BuildContext;
 use crate::validation::Validation;
+use crate::windows::feature::{WindowsFeature, merge_features};
 use crate::windows::install::ResolvedInstallFile;
 use crate::windows::registry::{self, RegistryValue};
 
@@ -31,6 +33,7 @@ type StageLinuxFn = fn(&BuildContext, &Path, &mut Vec<StagedInstallFile>) -> Res
 type WindowsFilesFn = fn(&BuildContext, &mut Vec<ResolvedInstallFile>) -> Result<()>;
 type WindowsRegistryFn = fn(&BuildContext, &mut Vec<RegistryValue>) -> Result<()>;
 type DesktopEntriesFn = fn(&BuildContext, &mut DesktopEntries) -> Result<()>;
+type WindowsFeaturesFn = fn(&BreadboxConfig) -> Result<BTreeMap<String, WindowsFeature>>;
 
 #[derive(Clone, Copy)]
 enum FormatSupport {
@@ -54,6 +57,7 @@ struct Component {
     stage_linux: Option<StageLinuxFn>,
     windows_files: Option<WindowsFilesFn>,
     windows_registry: Option<WindowsRegistryFn>,
+    windows_features: Option<WindowsFeaturesFn>,
     desktop_entries: Option<DesktopEntriesFn>,
 }
 
@@ -136,6 +140,19 @@ pub(crate) fn windows_registry(context: &BuildContext) -> Result<Vec<RegistryVal
         registry::validate_value(&format!("component.{index}"), entry)?;
     }
     Ok(entries)
+}
+
+pub(crate) fn windows_features(
+    config: &BreadboxConfig,
+    formats: &[Format],
+) -> Result<BTreeMap<String, WindowsFeature>> {
+    let mut features = BTreeMap::new();
+    for component in enabled_components(&config.components, formats) {
+        if let Some(windows_features) = component.windows_features {
+            merge_features(&mut features, windows_features(config)?)?;
+        }
+    }
+    Ok(features)
 }
 
 pub(crate) fn desktop_entries(context: &BuildContext, entries: &mut DesktopEntries) -> Result<()> {

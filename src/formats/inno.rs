@@ -102,6 +102,7 @@ struct InstallEntry {
     source: PathBuf,
     destination: PathBuf,
     kind: InstallSourceKind,
+    feature: Option<String>,
 }
 
 fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
@@ -174,6 +175,7 @@ fn install_plan(context: &BuildContext) -> Result<InstallPlan> {
         &binary_destination,
         InstallSourceKind::File,
         false,
+        None,
     )?;
     entries.extend(components::windows_files(context)?);
     for file in config.resolved.windows_files_for(context.format) {
@@ -189,6 +191,7 @@ fn install_plan(context: &BuildContext) -> Result<InstallPlan> {
                 source: entry.common.source,
                 destination: entry.common.destination,
                 kind: entry.common.kind,
+                feature: entry.feature,
             })
             .collect(),
     })
@@ -312,6 +315,31 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         "Name: \"english\"; MessagesFile: \"compiler:Default.isl\"".to_string(),
     ]);
 
+    let windows_features = windows_install::effective_features(&config.breadbox, &config.formats)?;
+    if !windows_features.is_empty() {
+        lines.extend([
+            String::new(),
+            "[Types]".to_string(),
+            "Name: \"default\"; Description: \"Default installation\"".to_string(),
+            "Name: \"custom\"; Description: \"Custom installation\"; Flags: iscustom".to_string(),
+            String::new(),
+            "[Components]".to_string(),
+        ]);
+        for (id, feature) in &windows_features {
+            let description = feature.description().unwrap_or(feature.title());
+            let types = if feature.default_enabled() {
+                "; Types: default"
+            } else {
+                ""
+            };
+            lines.push(format!(
+                "Name: {}; Description: {}{types}",
+                inno_value(id),
+                inno_value(description)
+            ));
+        }
+    }
+
     let desktop_shortcut = config.breadbox.windows.allow_desktop_shortcut();
     let start_menu_shortcut = config.breadbox.windows.allow_start_menu_shortcut();
     if start_menu_shortcut || desktop_shortcut {
@@ -345,7 +373,7 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
     lines.extend([String::new(), "[Files]".to_string()]);
 
     for entry in &plan.entries {
-        lines.push(file_line(entry)?);
+        lines.push(file_line(entry, &windows_features)?);
     }
 
     let mut registry = config
@@ -364,7 +392,7 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
     lines.push(String::new());
     lines.push("[Registry]".to_string());
     for entry in &registry {
-        lines.push(registry_line(entry)?);
+        lines.push(registry_line(entry, &windows_features)?);
     }
 
     lines.extend([
@@ -385,9 +413,12 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
     Ok(format!("{}\n", lines.join("\n")))
 }
 
-fn file_line(entry: &InstallEntry) -> Result<String> {
+fn file_line(
+    entry: &InstallEntry,
+    features: &std::collections::BTreeMap<String, crate::windows::feature::WindowsFeature>,
+) -> Result<String> {
     let source = entry.source.display().to_string();
-    match entry.kind {
+    let mut line = match entry.kind {
         InstallSourceKind::File => {
             let name = entry
                 .destination
@@ -396,19 +427,25 @@ fn file_line(entry: &InstallEntry) -> Result<String> {
                 .to_string_lossy()
                 .into_owned();
             let parent = entry.destination.parent().unwrap_or_else(|| Path::new(""));
-            Ok(format!(
+            format!(
                 "Source: {}; DestDir: \"{}\"; DestName: {}; Flags: ignoreversion",
                 inno_value(&source),
                 app_dir(parent),
                 inno_value(&name)
-            ))
+            )
         }
-        InstallSourceKind::Dir => Ok(format!(
+        InstallSourceKind::Dir => format!(
             "Source: {}; DestDir: \"{}\"; Flags: ignoreversion recursesubdirs createallsubdirs",
             inno_value(&format!("{source}\\*")),
             app_dir(&entry.destination)
-        )),
+        ),
+    };
+    if let Some(feature) = &entry.feature {
+        let feature =
+            crate::windows::feature::canonical_feature_id(features, feature).unwrap_or(feature);
+        line.push_str(&format!("; Components: {}", inno_value(feature)));
     }
+    Ok(line)
 }
 
 fn app_dir(path: &Path) -> String {
@@ -442,7 +479,10 @@ fn architecture_lines(arch: Arch) -> Vec<String> {
     }
 }
 
-fn registry_line(entry: &RegistryValue) -> Result<String> {
+fn registry_line(
+    entry: &RegistryValue,
+    features: &std::collections::BTreeMap<String, crate::windows::feature::WindowsFeature>,
+) -> Result<String> {
     let value = registry_value(entry)?;
     let mut line = format!(
         "Root: {}; Subkey: {}; ValueType: {}; ValueName: {}; ValueData: {}",
@@ -460,6 +500,11 @@ fn registry_line(entry: &RegistryValue) -> Result<String> {
             .collect::<Vec<_>>()
             .join(" ");
         line.push_str(&format!("; Flags: {flags}"));
+    }
+    if let Some(feature) = entry.feature() {
+        let feature =
+            crate::windows::feature::canonical_feature_id(features, feature).unwrap_or(feature);
+        line.push_str(&format!("; Components: {}", inno_value(feature)));
     }
     Ok(line)
 }
