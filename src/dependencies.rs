@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::project::resolve_path;
 
@@ -13,6 +14,13 @@ pub enum Dependency {
     PreferredTool {
         label: &'static str,
         candidates: &'static [ToolCandidate],
+        message: Option<&'static str>,
+    },
+    PreferredToolCommand {
+        label: &'static str,
+        candidates: &'static [ToolCandidate],
+        args: &'static [&'static str],
+        expected_output: &'static str,
         message: Option<&'static str>,
     },
 }
@@ -70,16 +78,36 @@ impl Dependency {
         }
     }
 
+    pub const fn preferred_tool_command_with_message(
+        label: &'static str,
+        candidates: &'static [ToolCandidate],
+        args: &'static [&'static str],
+        expected_output: &'static str,
+        message: &'static str,
+    ) -> Self {
+        Self::PreferredToolCommand {
+            label,
+            candidates,
+            args,
+            expected_output,
+            message: Some(message),
+        }
+    }
+
     pub fn label(self) -> String {
         match self {
             Self::Tool { name, .. } => name.to_string(),
-            Self::PreferredTool { label, .. } => label.to_string(),
+            Self::PreferredTool { label, .. } | Self::PreferredToolCommand { label, .. } => {
+                label.to_string()
+            }
         }
     }
 
     pub const fn message(self) -> Option<&'static str> {
         match self {
-            Self::Tool { message, .. } | Self::PreferredTool { message, .. } => message,
+            Self::Tool { message, .. }
+            | Self::PreferredTool { message, .. }
+            | Self::PreferredToolCommand { message, .. } => message,
         }
     }
 
@@ -93,6 +121,13 @@ impl Dependency {
             Self::PreferredTool { candidates, .. } => {
                 preferred_tool_path(root, candidates)?.is_some()
             }
+            Self::PreferredToolCommand {
+                label,
+                candidates,
+                args,
+                expected_output,
+                ..
+            } => preferred_tool_command_available(root, label, candidates, args, expected_output)?,
         })
     }
 }
@@ -219,6 +254,30 @@ fn find_tool(root: &Path, name: &str) -> Option<PathBuf> {
     }
 
     None
+}
+
+fn preferred_tool_command_available(
+    root: &Path,
+    label: &str,
+    candidates: &'static [ToolCandidate],
+    args: &'static [&'static str],
+    expected_output: &str,
+) -> Result<bool> {
+    let Some(tool) = preferred_tool_path(root, candidates)? else {
+        return Ok(false);
+    };
+    let output = Command::new(tool)
+        .args(args)
+        .output()
+        .with_context(|| format!("cannot check {label}"))?;
+    if !output.status.success() {
+        return Ok(false);
+    }
+
+    let expected_output = expected_output.to_ascii_lowercase();
+    let stdout = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+    Ok(stdout.contains(&expected_output) || stderr.contains(&expected_output))
 }
 
 fn tool_available(root: &Path, name: &str) -> bool {

@@ -1,0 +1,1045 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Deserialize;
+
+use crate::arch::Arch;
+use crate::build_config::BuildConfig;
+use crate::cargo_manifest::CargoManifest;
+use crate::config::BreadboxConfig;
+use crate::dependencies::{Dependency, ToolCandidate, preferred_tool_path};
+use crate::formats::{Format, Host};
+use crate::install::{CommonResolvedInstallFile, InstallSourceKind};
+use crate::pipeline::{self, BuildContext};
+use crate::validation::Validation;
+use crate::windows::feature::{self as windows_feature, WindowsFeature};
+use crate::windows::install as windows_install;
+use crate::windows::registry::{
+    InstallBase, RegistryFlag, RegistryRoot, RegistryValue, RegistryValueData, RegistryValueKind,
+    parse_binary_bytes, parse_integer,
+};
+
+const WIX_LABEL: &str = "WiX toolset CLI";
+const WIX_UI_LABEL: &str = "WiX UI extension";
+const WIX_MESSAGE: &str = "Install WiX toolset CLI and UI extension (dotnet tool install --global wix; wix extension add WixToolset.UI.wixext)";
+
+const WIX_CANDIDATES: &[ToolCandidate] =
+    &[ToolCandidate::Env("WIX"), ToolCandidate::Program("wix")];
+
+pub(crate) const WIX: Dependency =
+    Dependency::preferred_tool_with_message(WIX_LABEL, WIX_CANDIDATES, WIX_MESSAGE);
+const WIX_UI_EXTENSION: Dependency = Dependency::preferred_tool_command_with_message(
+    WIX_UI_LABEL,
+    WIX_CANDIDATES,
+    &["extension", "list", "--global"],
+    "WixToolset.UI.wixext",
+    WIX_MESSAGE,
+);
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub(crate) struct Config {
+    license_file: Option<String>,
+    banner_image: Option<String>,
+    dialog_image: Option<String>,
+}
+
+impl Config {
+    fn validate(&self, root: &Path) -> Result<()> {
+        let mut validation = Validation::new();
+        validation.check(self.license_file_path(root).map(|_| ()));
+        validation.check(self.banner_image_path(root).map(|_| ()));
+        validation.check(self.dialog_image_path(root).map(|_| ()));
+        validation.finish()
+    }
+
+    fn license_file_path(&self, root: &Path) -> Result<Option<PathBuf>> {
+        resolve_optional_file(
+            self.license_file.as_deref(),
+            "formats.wix.license-file",
+            root,
+            Some("rtf"),
+        )
+    }
+
+    fn banner_image_path(&self, root: &Path) -> Result<Option<PathBuf>> {
+        resolve_optional_file(
+            self.banner_image.as_deref(),
+            "formats.wix.banner-image",
+            root,
+            None,
+        )
+    }
+
+    fn dialog_image_path(&self, root: &Path) -> Result<Option<PathBuf>> {
+        resolve_optional_file(
+            self.dialog_image.as_deref(),
+            "formats.wix.dialog-image",
+            root,
+            None,
+        )
+    }
+}
+
+pub(crate) const SPEC: Format = Format {
+    name: "wix",
+    description: "Build a WiX MSI installer",
+    host: Host::Windows,
+    install_targets: &[windows_install::TARGET],
+    validate_manifest: Some(validate_manifest),
+    validate_config: Some(validate_config),
+    build: build_wix,
+    dependencies: &[WIX, WIX_UI_EXTENSION],
+    config_dependencies: None,
+};
+
+fn validate_manifest(manifest: &CargoManifest) -> Result<()> {
+    msi_version(&manifest.version).map(|_| ())
+}
+
+fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
+    let mut validation = Validation::new();
+    validation.check(config.formats.wix.validate(root));
+    validation.check(validate_app_name(config.app_name("")));
+    if let Some(windows) = &config.install.windows {
+        for (id, value) in windows.registry() {
+            validation.check(validate_registry_kind(id, value));
+            validation.check(validate_registry_flags(
+                &format!("install.windows.registry.{id}"),
+                value,
+            ));
+        }
+    }
+    validation.finish()
+}
+
+fn validate_app_name(app_name: &str) -> Result<()> {
+    if app_name
+        .chars()
+        .any(|character| matches!(character, '\n' | '\r'))
+    {
+        bail!("app-name must not contain newlines when building a WiX installer");
+    }
+    Ok(())
+}
+
+fn validate_registry_kind(id: &str, value: &RegistryValue) -> Result<()> {
+    match value.kind {
+        RegistryValueKind::Qword | RegistryValueKind::None => bail!(
+            "install.windows.registry.{id} kind is not supported by wix: {:?}",
+            value.kind
+        ),
+        _ => Ok(()),
+    }
+}
+
+fn validate_registry_flags(label: &str, value: &RegistryValue) -> Result<()> {
+    if let Some(flag) = value
+        .flags
+        .iter()
+        .copied()
+        .find(|flag| !wix_registry_flag_supported(*flag))
+    {
+        bail!("{label} flag {flag:?} is not supported by wix");
+    }
+    Ok(())
+}
+
+fn wix_registry_flag_supported(flag: RegistryFlag) -> bool {
+    matches!(
+        flag,
+        RegistryFlag::DeleteKey
+            | RegistryFlag::DeleteValue
+            | RegistryFlag::UninsDeleteKey
+            | RegistryFlag::UninsDeleteValue
+    )
+}
+
+fn build_wix(context: &BuildContext) -> Result<PathBuf> {
+    let config = context.config;
+    let wix_dir = context.temp.join("wix");
+    fs::create_dir_all(&wix_dir)
+        .with_context(|| format!("cannot create directory: {}", wix_dir.display()))?;
+
+    let exe_name = format!("{}.exe", config.manifest.binary_name);
+    let binary_destination = PathBuf::from("bin").join(&exe_name);
+    let files = windows_install::collect_entries(context, &binary_destination)?;
+    let registry = crate::windows::registry::collect(context, "wix")?;
+    let features = windows_install::effective_features(&config.breadbox, &config.formats)?;
+
+    let wxs = package_wxs(context, &exe_name, &files, &registry, &features)?;
+    let wxs_path = wix_dir.join("setup.wxs");
+    fs::write(&wxs_path, wxs).with_context(|| format!("cannot write {}", wxs_path.display()))?;
+
+    fs::create_dir_all(&config.out_dir)
+        .with_context(|| format!("cannot create directory: {}", config.out_dir.display()))?;
+    let stem = output_stem(config);
+    let destination = config.out_dir.join(format!("{stem}.msi"));
+
+    let wix = wix_path(&config.project_root)?;
+    let mut command = Command::new(wix);
+    command.arg("build");
+    command.arg(&wxs_path);
+    command.args(["-ext", "WixToolset.UI.wixext"]);
+    command.args(["-arch", wix_arch(config.arch)?]);
+    command.args(["-bindpath", &config.project_root.display().to_string()]);
+    command.args(["-o", &destination.display().to_string()]);
+    command.args(["-pdbtype", "none"]);
+    command.arg("-v");
+    pipeline::execute(&mut command)?;
+
+    if !destination.is_file() {
+        bail!("WiX did not produce {}", destination.display());
+    }
+    Ok(destination)
+}
+
+fn wix_path(root: &Path) -> Result<PathBuf> {
+    preferred_tool_path(root, WIX_CANDIDATES)?.ok_or_else(|| anyhow!(WIX_MESSAGE))
+}
+
+fn icon_path(config: &BuildConfig) -> Result<PathBuf> {
+    config
+        .breadbox
+        .windows
+        .resolve_icon(&config.project_root)?
+        .ok_or_else(|| anyhow!("windows.icon is required for wix builds"))
+}
+fn output_stem(config: &BuildConfig) -> String {
+    format!(
+        "{}_{}_setup",
+        config.manifest.package_name, config.manifest.version
+    )
+}
+
+fn package_wxs(
+    context: &BuildContext,
+    exe_name: &str,
+    files: &[windows_install::ResolvedInstallFile],
+    registry: &[RegistryValue],
+    features: &BTreeMap<String, WindowsFeature>,
+) -> Result<String> {
+    let config = context.config;
+    let app_name = config.app_name();
+    let publisher = config.breadbox.publisher().unwrap_or(app_name);
+    let app_id = config.breadbox.windows.app_id()?;
+    let icon = icon_path(config)?;
+    let license = config
+        .breadbox
+        .formats
+        .wix
+        .license_file_path(&config.project_root)?;
+    let banner = config
+        .breadbox
+        .formats
+        .wix
+        .banner_image_path(&config.project_root)?;
+    let dialog = config
+        .breadbox
+        .formats
+        .wix
+        .dialog_image_path(&config.project_root)?;
+
+    let mut xml = String::new();
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str("<Wix xmlns=\"http://wixtoolset.org/schemas/v4/wxs\" xmlns:ui=\"http://wixtoolset.org/schemas/v4/wxs/ui\">\n");
+    xml.push_str("  <Package\n");
+    xml.push_str(&format!("    Name=\"{}\"\n", xml_attr(app_name)));
+    xml.push_str(&format!("    Manufacturer=\"{}\"\n", xml_attr(publisher)));
+    xml.push_str(&format!(
+        "    Version=\"{}\"\n",
+        xml_attr(&msi_version(&config.manifest.version)?)
+    ));
+    xml.push_str(&format!("    UpgradeCode=\"{}\"\n", xml_attr(app_id)));
+    xml.push_str("    Compressed=\"yes\"\n");
+    xml.push_str(&format!("    Scope=\"{}\"\n", install_scope(config.arch)));
+    xml.push_str("  >\n");
+    xml.push_str(
+        "    <MajorUpgrade DowngradeErrorMessage=\"A newer version is already installed.\" />\n",
+    );
+    xml.push_str("    <MediaTemplate EmbedCab=\"yes\" CompressionLevel=\"high\" />\n");
+    xml.push_str(&format!(
+        "    <Icon Id=\"AppIcon.ico\" SourceFile=\"{}\" />\n",
+        xml_attr(&icon.display().to_string())
+    ));
+    xml.push_str("    <Property Id=\"ARPPRODUCTICON\" Value=\"AppIcon.ico\" />\n");
+    if let Some(homepage) = config.breadbox.homepage() {
+        xml.push_str(&format!(
+            "    <Property Id=\"ARPHELPLINK\" Value=\"{}\" />\n",
+            xml_attr(homepage)
+        ));
+        xml.push_str(&format!(
+            "    <Property Id=\"ARPURLINFOABOUT\" Value=\"{}\" />\n",
+            xml_attr(homepage)
+        ));
+    }
+    xml.push_str("    <Property Id=\"DISABLEADVTSHORTCUTS\" Value=\"1\" />\n");
+    xml.push_str(&format!(
+        "    <Property Id=\"ApplicationFolderName\" Value=\"{}\" />\n",
+        xml_attr(app_name)
+    ));
+    if license.is_some() {
+        xml.push_str("    <ui:WixUI Id=\"WixUI_Mondo\" />\n");
+    } else {
+        xml.push_str("    <ui:WixUI Id=\"WixUI_FeatureTree\" />\n");
+    }
+    xml.push_str(&format!(
+        "    <Property Id=\"WIXUI_INSTALLDIR\" Value=\"{}\" />\n",
+        app_folder_id(config.arch)
+    ));
+    if let Some(license) = license {
+        xml.push_str(&format!(
+            "    <WixVariable Id=\"WixUILicenseRtf\" Value=\"{}\" />\n",
+            xml_attr(&license.display().to_string())
+        ));
+    }
+    if let Some(banner) = banner {
+        xml.push_str(&format!(
+            "    <WixVariable Id=\"WixUIBannerBmp\" Value=\"{}\" />\n",
+            xml_attr(&banner.display().to_string())
+        ));
+    }
+    if let Some(dialog) = dialog {
+        xml.push_str(&format!(
+            "    <WixVariable Id=\"WixUIDialogBmp\" Value=\"{}\" />\n",
+            xml_attr(&dialog.display().to_string())
+        ));
+    }
+    xml.push('\n');
+
+    xml.push_str(&directory_tree(
+        config.arch,
+        app_name,
+        &files.iter().map(|f| f.common.clone()).collect::<Vec<_>>(),
+    )?);
+    xml.push_str("    <StandardDirectory Id=\"ProgramMenuFolder\">\n");
+    xml.push_str(&format!(
+        "      <Directory Id=\"ApplicationProgramsFolder\" Name=\"{}\" />\n",
+        xml_attr(app_name)
+    ));
+    xml.push_str("    </StandardDirectory>\n");
+    xml.push_str("    <StandardDirectory Id=\"DesktopFolder\" />\n\n");
+
+    // Install format marker detection (generic)
+    let marker_subkey =
+        crate::windows::registry::install_marker_subkey(app_name, config.breadbox.publisher());
+    xml.push_str(&marker_search_xml(&marker_subkey)?);
+    // Avoid blocking MSI upgrades/reinstalls. Only block when marker exists and this is not an MSI-managed install.
+    xml.push_str(
+        "    <Launch Condition=\"Installed OR WIX_UPGRADE_DETECTED OR NOT OTHER_INSTALL_FORMAT OR OTHER_INSTALL_FORMAT ~&lt;&gt; &quot;wix&quot;\" ",
+    );
+    xml.push_str("Message=\"A different installer format for [ProductName] is already installed. Please uninstall it before installing this version.\" />\n\n");
+
+    // Files
+    xml.push_str(&file_components_xml(config.arch, files, features)?);
+
+    // Registry
+    xml.push_str(&registry_components_xml(config.arch, registry, features)?);
+
+    // Shortcuts
+    let start_menu_shortcut = config.breadbox.windows.allow_start_menu_shortcut();
+    let desktop_shortcut = config.breadbox.windows.allow_desktop_shortcut();
+    xml.push_str(&shortcuts_xml(
+        app_name,
+        publisher,
+        exe_name,
+        start_menu_shortcut,
+        desktop_shortcut,
+    ));
+
+    // Feature
+    xml.push_str(&format!(
+        "    <Feature Id=\"MainFeature\" Title=\"{}\" Level=\"1\" Display=\"expand\" ConfigurableDirectory=\"APPLICATIONFOLDER\">\n",
+        xml_attr(app_name)
+    ));
+    if files
+        .iter()
+        .any(|file| canonical_feature(file.feature.as_deref(), features).is_none())
+    {
+        xml.push_str("      <ComponentGroupRef Id=\"InstallFiles\" />\n");
+    }
+    if registry
+        .iter()
+        .any(|entry| canonical_feature(entry.feature(), features).is_none())
+    {
+        xml.push_str("      <ComponentGroupRef Id=\"RegistryEntries\" />\n");
+    }
+    for (feature_id, feature) in features {
+        let has_files = files.iter().any(|file| {
+            canonical_feature(file.feature.as_deref(), features) == Some(feature_id.as_str())
+        });
+        let has_registry = registry
+            .iter()
+            .any(|entry| canonical_feature(entry.feature(), features) == Some(feature_id.as_str()));
+        let level = if feature.default_enabled() { 1 } else { 4 };
+        let mut opening = format!(
+            "      <Feature Id=\"{}\" Title=\"{}\" Level=\"{}\" AllowAdvertise=\"no\"",
+            feature_element_id(feature_id),
+            xml_attr(feature.title()),
+            level
+        );
+        if let Some(description) = feature.description() {
+            opening.push_str(&format!(" Description=\"{}\"", xml_attr(description)));
+        }
+        opening.push_str(">\n");
+        xml.push_str(&opening);
+        if has_files {
+            xml.push_str(&format!(
+                "        <ComponentGroupRef Id=\"{}\" />\n",
+                feature_file_group_id(feature_id)
+            ));
+        }
+        if has_registry {
+            xml.push_str(&format!(
+                "        <ComponentGroupRef Id=\"{}\" />\n",
+                feature_registry_group_id(feature_id)
+            ));
+        }
+        xml.push_str("      </Feature>\n");
+    }
+
+    if start_menu_shortcut {
+        xml.push_str("      <Feature Id=\"StartMenuShortcutsFeature\" Title=\"Start Menu Shortcut\" Level=\"1\" AllowAdvertise=\"no\">\n");
+        xml.push_str("        <ComponentRef Id=\"ApplicationShortcuts\" />\n");
+        xml.push_str("      </Feature>\n");
+    }
+    if desktop_shortcut {
+        xml.push_str("      <Feature Id=\"DesktopShortcutFeature\" Title=\"Desktop Shortcut\" Level=\"4\" AllowAdvertise=\"no\">\n");
+        xml.push_str("        <ComponentRef Id=\"DesktopShortcut\" />\n");
+        xml.push_str("      </Feature>\n");
+    }
+    xml.push_str("    </Feature>\n");
+
+    xml.push_str("  </Package>\n");
+    xml.push_str("</Wix>\n");
+    Ok(xml)
+}
+fn msi_version(version: &str) -> Result<String> {
+    let core = version.split(['-', '+']).next().unwrap_or(version);
+    let mut parts = core
+        .split('.')
+        .map(|part| {
+            part.parse::<u64>()
+                .with_context(|| format!("version '{version}' cannot be used by wix"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    while parts.len() < 3 {
+        parts.push(0);
+    }
+    parts.truncate(3);
+    if parts[0] > 255 || parts[1] > 255 || parts[2] > 65535 {
+        bail!(
+            "version '{version}' is out of range for wix (major/minor must be <= 255 and patch <= 65535)"
+        );
+    }
+    Ok(format!("{}.{}.{}", parts[0], parts[1], parts[2]))
+}
+
+fn wix_arch(arch: Arch) -> Result<&'static str> {
+    match arch {
+        Arch::X86 => Ok("x86"),
+        Arch::X86_64 => Ok("x64"),
+        Arch::Aarch64 => Ok("arm64"),
+        Arch::Arm => bail!("wix does not support arm packages"),
+    }
+}
+
+fn install_scope(_arch: Arch) -> &'static str {
+    "perMachine"
+}
+
+fn app_folder_id(arch: Arch) -> &'static str {
+    match arch {
+        Arch::X86 | Arch::Arm => "APPLICATIONFOLDER",
+        Arch::X86_64 | Arch::Aarch64 => "APPLICATIONFOLDER",
+    }
+}
+
+fn program_files_id(arch: Arch) -> &'static str {
+    match arch {
+        Arch::X86 | Arch::Arm => "ProgramFilesFolder",
+        Arch::X86_64 | Arch::Aarch64 => "ProgramFiles64Folder",
+    }
+}
+
+fn bitness_attr(arch: Arch) -> &'static str {
+    match arch {
+        Arch::X86_64 | Arch::Aarch64 => "always64",
+        _ => "always32",
+    }
+}
+
+fn registry_bitness_attr(arch: Arch, root: RegistryRoot) -> Result<&'static str> {
+    match root {
+        RegistryRoot::Hkcr32
+        | RegistryRoot::Hkcu32
+        | RegistryRoot::Hklm32
+        | RegistryRoot::Hka32
+        | RegistryRoot::Hku32
+        | RegistryRoot::Hkcc32 => Ok("always32"),
+        RegistryRoot::Hkcr64
+        | RegistryRoot::Hkcu64
+        | RegistryRoot::Hklm64
+        | RegistryRoot::Hka64
+        | RegistryRoot::Hku64
+        | RegistryRoot::Hkcc64 => {
+            if matches!(arch, Arch::X86_64 | Arch::Aarch64) {
+                Ok("always64")
+            } else {
+                bail!("64-bit registry roots require a 64-bit WiX package architecture")
+            }
+        }
+        _ => Ok(bitness_attr(arch)),
+    }
+}
+
+fn registry_uninstall_removes(entry: &RegistryValue) -> bool {
+    entry.flags.iter().any(|flag| {
+        matches!(
+            flag,
+            RegistryFlag::UninsDeleteValue | RegistryFlag::UninsDeleteKey
+        )
+    })
+}
+
+fn directory_tree(
+    arch: Arch,
+    app_name: &str,
+    files: &[CommonResolvedInstallFile],
+) -> Result<String> {
+    let mut dirs: BTreeSet<PathBuf> = BTreeSet::new();
+    dirs.insert(PathBuf::new());
+    for file in files {
+        let destinations: Vec<PathBuf> = match file.kind {
+            InstallSourceKind::File => vec![windows_install::normalize_destination(
+                &file.destination,
+                &file.id,
+            )?],
+            InstallSourceKind::Dir => {
+                let base = windows_install::normalize_destination(&file.destination, &file.id)?;
+                let mut collected = Vec::new();
+                collect_dir_files(&file.source, &mut collected)?;
+                let mut out = Vec::new();
+                for src in collected {
+                    let rel = src.strip_prefix(&file.source).with_context(|| {
+                        format!("cannot stage directory {}", file.source.display())
+                    })?;
+                    out.push(base.join(rel));
+                }
+                out
+            }
+        };
+        for dest in destinations {
+            let mut cur = PathBuf::new();
+            if let Some(parent) = dest.parent() {
+                for comp in parent.components() {
+                    if let Component::Normal(p) = comp {
+                        cur.push(p);
+                        dirs.insert(cur.clone());
+                    }
+                }
+            }
+        }
+    }
+    // build tree structure
+    #[derive(Default)]
+    struct Node {
+        children: BTreeMap<String, Node>,
+    }
+    let mut root = Node::default();
+    for dir in &dirs {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let mut node = &mut root;
+        for comp in dir.components() {
+            if let Component::Normal(p) = comp {
+                let name = p.to_string_lossy().to_string();
+                node = node.children.entry(name).or_default();
+            }
+        }
+    }
+
+    fn render(node: &Node, path: &Path, out: &mut String) {
+        for (name, child) in &node.children {
+            let child_path = path.join(name);
+            let id = dir_id(&child_path);
+            out.push_str(&format!(
+                "        <Directory Id=\"{}\" Name=\"{}\">\n",
+                id,
+                xml_attr(name)
+            ));
+            render(child, &child_path, out);
+            out.push_str("        </Directory>\n");
+        }
+    }
+
+    let mut out = String::new();
+    out.push_str(&format!(
+        "    <StandardDirectory Id=\"{}\">\n",
+        program_files_id(arch)
+    ));
+    out.push_str(&format!(
+        "      <Directory Id=\"APPLICATIONFOLDER\" Name=\"{}\">\n",
+        xml_attr(app_name)
+    ));
+    // render children of root (which includes bin etc.)
+    render(&root, Path::new(""), &mut out);
+    out.push_str("      </Directory>\n");
+    out.push_str("    </StandardDirectory>\n\n");
+    Ok(out)
+}
+
+fn dir_id(path: &Path) -> String {
+    if path.as_os_str().is_empty() {
+        return "APPLICATIONFOLDER".to_string();
+    }
+    let mut id = String::from("Dir_");
+    for ch in path.to_string_lossy().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            id.push(ch);
+        } else {
+            id.push('_');
+        }
+    }
+    let hash = format!(
+        "{:016x}",
+        stable_hash(&path.to_string_lossy().to_lowercase())
+    );
+    if id.len() > 39 {
+        id.truncate(39);
+    }
+    id.push('_');
+    id.push_str(&hash);
+    id
+}
+fn file_components_xml(
+    arch: Arch,
+    files: &[windows_install::ResolvedInstallFile],
+    features: &BTreeMap<String, WindowsFeature>,
+) -> Result<String> {
+    let mut groups: BTreeMap<String, Vec<(usize, &windows_install::ResolvedInstallFile)>> =
+        BTreeMap::new();
+    for (index, file) in files.iter().enumerate() {
+        let key = canonical_feature(file.feature.as_deref(), features)
+            .unwrap_or("__main__")
+            .to_string();
+        groups.entry(key).or_default().push((index, file));
+    }
+
+    let mut out = String::new();
+    for (group, entries) in &groups {
+        let group_id = if group == "__main__" {
+            "InstallFiles".to_string()
+        } else {
+            feature_file_group_id(group)
+        };
+
+        out.push_str(&format!("    <ComponentGroup Id=\"{}\">\n", group_id));
+        for (index, file) in entries {
+            let file = &file.common;
+            let dest = windows_install::normalize_destination(&file.destination, &file.id)?;
+            match file.kind {
+                InstallSourceKind::File => {
+                    let dir = dest.parent().unwrap_or_else(|| Path::new(""));
+                    let dir_ref = if dir.as_os_str().is_empty() {
+                        "APPLICATIONFOLDER".to_string()
+                    } else {
+                        dir_id(dir)
+                    };
+                    let file_name = dest.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+                        anyhow!("install file '{}' has invalid filename", file.id)
+                    })?;
+                    let comp_id = format!("Cmp_{index}");
+                    let file_id = format!("Fil_{index}");
+                    out.push_str(&format!(
+                        "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"*\" Bitness=\"{}\">\n",
+                        comp_id,
+                        dir_ref,
+                        bitness_attr(arch)
+                    ));
+                    out.push_str(&format!(
+                        "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\" KeyPath=\"yes\" />\n",
+                        file_id,
+                        xml_attr(&file.source.display().to_string()),
+                        xml_attr(file_name)
+                    ));
+                    out.push_str("      </Component>\n");
+                }
+                InstallSourceKind::Dir => {
+                    let base_dest = dest;
+                    let mut collected = Vec::new();
+                    collect_dir_files(&file.source, &mut collected)?;
+                    collected.sort();
+                    for (j, src) in collected.iter().enumerate() {
+                        let rel = src.strip_prefix(&file.source).with_context(|| {
+                            format!("cannot stage directory {}", file.source.display())
+                        })?;
+                        let final_dest = base_dest.join(rel);
+                        let dir = final_dest.parent().unwrap_or_else(|| Path::new(""));
+                        let dir_ref = if dir.as_os_str().is_empty() {
+                            "APPLICATIONFOLDER".to_string()
+                        } else {
+                            dir_id(dir)
+                        };
+                        let file_name = final_dest
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .ok_or_else(|| {
+                                anyhow!("install file '{}' has invalid filename", file.id)
+                            })?;
+                        let comp_id = format!("Cmp_{index}_{j}");
+                        let file_id = format!("Fil_{index}_{j}");
+                        out.push_str(&format!(
+                            "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"*\" Bitness=\"{}\">\n",
+                            comp_id, dir_ref, bitness_attr(arch)
+                        ));
+                        out.push_str(&format!(
+                            "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\" KeyPath=\"yes\" />\n",
+                            file_id,
+                            xml_attr(&src.display().to_string()),
+                            xml_attr(file_name)
+                        ));
+                        out.push_str("      </Component>\n");
+                    }
+                }
+            }
+        }
+        out.push_str("    </ComponentGroup>\n\n");
+    }
+    Ok(out)
+}
+fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in
+        fs::read_dir(dir).with_context(|| format!("cannot read directory: {}", dir.display()))?
+    {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            bail!(
+                "install directory contains symlink which is not supported for wix: {}",
+                path.display()
+            );
+        }
+        if meta.is_dir() {
+            collect_dir_files(&path, out)?;
+        } else if meta.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+fn registry_components_xml(
+    arch: Arch,
+    registry: &[RegistryValue],
+    features: &BTreeMap<String, WindowsFeature>,
+) -> Result<String> {
+    if registry.is_empty() {
+        return Ok(String::new());
+    }
+    let mut groups: BTreeMap<String, Vec<(usize, &RegistryValue)>> = BTreeMap::new();
+    for (index, entry) in registry.iter().enumerate() {
+        let key = canonical_feature(entry.feature(), features)
+            .unwrap_or("__main__")
+            .to_string();
+        groups.entry(key).or_default().push((index, entry));
+    }
+
+    let mut out = String::new();
+    for (group, entries) in &groups {
+        let group_id = if group == "__main__" {
+            "RegistryEntries".to_string()
+        } else {
+            feature_registry_group_id(group)
+        };
+
+        out.push_str(&format!("    <ComponentGroup Id=\"{}\">\n", group_id));
+        for (index, entry) in entries {
+            let comp_id = format!("Reg_{index}");
+            let bitness = registry_bitness_attr(arch, entry.root)?;
+            let permanent_attr = if registry_uninstall_removes(entry) {
+                ""
+            } else {
+                " Permanent=\"yes\""
+            };
+            out.push_str(&format!(
+                "      <Component Id=\"{}\" Directory=\"APPLICATIONFOLDER\" Guid=\"*\" Bitness=\"{}\"{}>\n",
+                comp_id, bitness, permanent_attr
+            ));
+            out.push_str(&registry_value_xml(entry, true)?);
+            out.push_str("      </Component>\n");
+        }
+        out.push_str("    </ComponentGroup>\n\n");
+    }
+    Ok(out)
+}
+
+fn registry_value_xml(entry: &RegistryValue, key_path: bool) -> Result<String> {
+    validate_registry_flags("registry value", entry)?;
+    let root = wix_root(entry.root);
+    let key = xml_attr(&entry.subkey);
+    let name_attr = match &entry.name {
+        Some(name) => format!(" Name=\"{}\"", xml_attr(name)),
+        None => String::new(),
+    };
+    let key_path_attr = if key_path { " KeyPath=\"yes\"" } else { "" };
+    let (ty, value) = wix_registry_value(entry)?;
+    let mut out = String::new();
+    let has_delete_key = entry
+        .flags
+        .iter()
+        .any(|f| matches!(f, RegistryFlag::DeleteKey));
+    let has_delete_value = entry
+        .flags
+        .iter()
+        .any(|f| matches!(f, RegistryFlag::DeleteValue));
+    let has_unins_delete_key = entry
+        .flags
+        .iter()
+        .any(|f| matches!(f, RegistryFlag::UninsDeleteKey));
+
+    if has_delete_key {
+        out.push_str(&format!(
+            "        <RemoveRegistryKey Root=\"{}\" Key=\"{}\" Action=\"removeOnInstall\" />\n",
+            root, key
+        ));
+    }
+    if has_unins_delete_key {
+        out.push_str(&format!(
+            "        <RemoveRegistryKey Root=\"{}\" Key=\"{}\" Action=\"removeOnUninstall\" />\n",
+            root, key
+        ));
+    }
+    if has_delete_value {
+        out.push_str(&format!(
+            "        <RemoveRegistryValue Root=\"{}\" Key=\"{}\"{} />\n",
+            root, key, name_attr
+        ));
+    }
+
+    out.push_str(&format!(
+        "        <RegistryValue Root=\"{}\" Key=\"{}\"{} Type=\"{}\" Value=\"{}\"{} />\n",
+        root,
+        key,
+        name_attr,
+        ty,
+        xml_attr(&value),
+        key_path_attr
+    ));
+    Ok(out)
+}
+
+fn wix_root(root: RegistryRoot) -> &'static str {
+    match root {
+        RegistryRoot::Hkcr | RegistryRoot::Hkcr32 | RegistryRoot::Hkcr64 => "HKCR",
+        RegistryRoot::Hkcu | RegistryRoot::Hkcu32 | RegistryRoot::Hkcu64 => "HKCU",
+        RegistryRoot::Hklm | RegistryRoot::Hklm32 | RegistryRoot::Hklm64 => "HKLM",
+        RegistryRoot::Hka | RegistryRoot::Hka32 | RegistryRoot::Hka64 => "HKMU",
+        RegistryRoot::Hku | RegistryRoot::Hku32 | RegistryRoot::Hku64 => "HKU",
+        RegistryRoot::Hkcc | RegistryRoot::Hkcc32 | RegistryRoot::Hkcc64 => "HKCC",
+    }
+}
+
+fn wix_registry_value(entry: &RegistryValue) -> Result<(&'static str, String)> {
+    Ok(match &entry.value {
+        RegistryValueData::Text(text) => match entry.kind {
+            RegistryValueKind::String => ("string", escape_msi_formatted(text)),
+            RegistryValueKind::ExpandString => ("expandable", escape_msi_formatted(text)),
+            RegistryValueKind::Dword => ("integer", parse_integer(text)?.to_string()),
+            RegistryValueKind::Binary => ("binary", parse_binary_bytes(text)?.join("")),
+            RegistryValueKind::Qword | RegistryValueKind::None => {
+                bail!(
+                    "registry value kind {:?} is not supported by wix",
+                    entry.kind
+                )
+            }
+        },
+        RegistryValueData::InstalledPath(value) => {
+            if matches!(
+                entry.kind,
+                RegistryValueKind::Qword | RegistryValueKind::None
+            ) {
+                bail!(
+                    "registry value kind {:?} is not supported by wix",
+                    entry.kind
+                );
+            }
+            let rendered = installed_path_wix(value.base, &value.path, value.args.as_deref());
+            let ty = match entry.kind {
+                RegistryValueKind::ExpandString => "expandable",
+                _ => "string",
+            };
+            (ty, rendered)
+        }
+    })
+}
+
+fn installed_path_wix(base: InstallBase, path: &str, args: Option<&str>) -> String {
+    let base = match base {
+        InstallBase::App => "[APPLICATIONFOLDER]",
+        InstallBase::UserAppData => "[AppDataFolder]",
+        InstallBase::CommonAppData => "[CommonAppDataFolder]",
+    };
+    let path = escape_msi_formatted(&path.replace('/', "\\"));
+    match args.filter(|args| !args.is_empty()) {
+        Some(args) => format!("\"{}{}\" {}", base, path, escape_msi_formatted(args)),
+        None => format!("{}{}", base, path),
+    }
+}
+
+fn escape_msi_formatted(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '[' => escaped.push_str("[\\[]"),
+            ']' => escaped.push_str("[\\]]"),
+            _ => escaped.push(character),
+        }
+    }
+    escaped
+}
+
+fn stable_hash(value: &str) -> u64 {
+    // simple deterministic hash
+    let mut h: u64 = 1469598103934665603;
+    for b in value.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
+}
+
+fn marker_search_xml(marker_subkey: &str) -> Result<String> {
+    let mut out = String::new();
+    out.push_str("    <Property Id=\"OTHER_INSTALL_FORMAT\">\n");
+    out.push_str(&format!(
+        "      <RegistrySearch Id=\"FindOtherFormatHklm\" Root=\"HKLM\" Key=\"{}\" Name=\"InstallFormat\" Type=\"raw\" />\n",
+        xml_attr(marker_subkey)
+    ));
+    out.push_str(&format!(
+        "      <RegistrySearch Id=\"FindOtherFormatHkcu\" Root=\"HKCU\" Key=\"{}\" Name=\"InstallFormat\" Type=\"raw\" />\n",
+        xml_attr(marker_subkey)
+    ));
+    out.push_str("    </Property>\n");
+    Ok(out)
+}
+
+fn shortcuts_xml(
+    app_name: &str,
+    publisher: &str,
+    exe_name: &str,
+    start_menu_shortcut: bool,
+    desktop_shortcut: bool,
+) -> String {
+    let mut out = String::new();
+    if start_menu_shortcut {
+        out.push_str("    <Component Id=\"ApplicationShortcuts\" Directory=\"ApplicationProgramsFolder\" Guid=\"*\">\n");
+        out.push_str(&format!(
+            "      <Shortcut Id=\"StartMenuShortcut\" Name=\"{}\" Target=\"[APPLICATIONFOLDER]bin\\{}\" WorkingDirectory=\"APPLICATIONFOLDER\" Icon=\"AppIcon.ico\" IconIndex=\"0\" Advertise=\"no\" />\n",
+            xml_attr(app_name), xml_attr(exe_name)
+        ));
+        out.push_str("      <RemoveFolder Id=\"CleanStartMenu\" Directory=\"ApplicationProgramsFolder\" On=\"uninstall\" />\n");
+        out.push_str(&format!(
+            "      <RegistryValue Root=\"HKMU\" Key=\"Software\\{}\\{}\" Name=\"StartMenuShortcut\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" />\n",
+            xml_attr(publisher), xml_attr(app_name)
+        ));
+        out.push_str("    </Component>\n\n");
+    }
+
+    if desktop_shortcut {
+        out.push_str(
+            "    <Component Id=\"DesktopShortcut\" Directory=\"DesktopFolder\" Guid=\"*\">\n",
+        );
+        out.push_str(&format!(
+            "      <Shortcut Id=\"DesktopShortcutLink\" Name=\"{}\" Target=\"[APPLICATIONFOLDER]bin\\{}\" WorkingDirectory=\"APPLICATIONFOLDER\" Icon=\"AppIcon.ico\" IconIndex=\"0\" Advertise=\"no\" />\n",
+            xml_attr(app_name), xml_attr(exe_name)
+        ));
+        out.push_str(&format!(
+            "      <RegistryValue Root=\"HKMU\" Key=\"Software\\{}\\{}\" Name=\"DesktopShortcut\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" />\n",
+            xml_attr(publisher), xml_attr(app_name)
+        ));
+        out.push_str("    </Component>\n\n");
+    }
+    out
+}
+
+fn xml_attr(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn resolve_optional_file(
+    value: Option<&str>,
+    key: &str,
+    root: &Path,
+    required_ext: Option<&str>,
+) -> Result<Option<PathBuf>> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let path = crate::project::resolve_path(root, value);
+    if !path.is_file() {
+        bail!("{key} does not exist: {}", path.display());
+    }
+    if let Some(ext) = required_ext {
+        let actual = path.extension().and_then(|v| v.to_str()).unwrap_or("");
+        if !actual.eq_ignore_ascii_case(ext) {
+            bail!("{key} must be a .{ext} file");
+        }
+    }
+    Ok(Some(path))
+}
+
+fn canonical_feature<'a>(
+    feature: Option<&str>,
+    features: &'a BTreeMap<String, WindowsFeature>,
+) -> Option<&'a str> {
+    feature.and_then(|feature| windows_feature::canonical_feature_id(features, feature))
+}
+
+fn feature_element_id(feature_id: &str) -> String {
+    feature_prefixed_id("Feat", feature_id)
+}
+
+fn feature_file_group_id(feature_id: &str) -> String {
+    feature_prefixed_id("Files", feature_id)
+}
+
+fn feature_registry_group_id(feature_id: &str) -> String {
+    feature_prefixed_id("Reg", feature_id)
+}
+
+fn feature_prefixed_id(prefix: &str, feature_id: &str) -> String {
+    let sanitized = sanitize_id(feature_id);
+    let hash = format!("{:016x}", stable_hash(feature_id));
+    format!("{prefix}_{sanitized}_{hash}")
+}
+
+fn sanitize_id(value: &str) -> String {
+    let mut out = String::new();
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() {
+        out.push_str("Feature");
+    }
+    if out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        out.insert(0, '_');
+    }
+    if out.len() > 32 {
+        out.truncate(32);
+    }
+    out
+}

@@ -356,7 +356,7 @@ fn destination_key(path: &Path) -> PathBuf {
     PathBuf::from(path.to_string_lossy().to_lowercase())
 }
 
-fn normalize_destination(path: &Path, id: &str) -> Result<PathBuf> {
+pub(crate) fn normalize_destination(path: &Path, id: &str) -> Result<PathBuf> {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {

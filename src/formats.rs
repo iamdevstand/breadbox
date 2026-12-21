@@ -20,6 +20,7 @@ mod raw;
 mod rpm;
 mod select;
 mod util;
+mod wix;
 
 pub(crate) use deb::package_name as deb_package_name;
 pub(crate) use pkg::package_name as pkg_package_name;
@@ -33,6 +34,7 @@ static FORMATS: &[Format] = &[
     pkg::SPEC,
     raw::SPEC,
     rpm::SPEC,
+    wix::SPEC,
 ];
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -45,6 +47,7 @@ pub(crate) struct FormatsConfig {
     pub(crate) rpm: rpm::Config,
     pub(crate) raw: raw::Config,
     pub(crate) appimage: appimage::Config,
+    pub(crate) wix: wix::Config,
 }
 
 impl FormatsConfig {
