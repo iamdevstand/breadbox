@@ -66,6 +66,38 @@ pub(crate) fn push(
     Ok(())
 }
 
+pub(crate) fn collect_entries(
+    context: &crate::pipeline::BuildContext,
+    binary_destination: &Path,
+) -> Result<Vec<ResolvedInstallFile>> {
+    let config = context.config;
+    let binary = config.binary_path();
+    if !binary.is_file() {
+        bail!(
+            "binary not found for profile '{}': {}",
+            config.profile,
+            binary.display()
+        );
+    }
+
+    let mut entries = Vec::new();
+    push(
+        &mut entries,
+        "binary",
+        binary,
+        binary_destination,
+        InstallSourceKind::File,
+        false,
+        None,
+    )?;
+    entries.extend(crate::components::windows_files(context)?);
+    for file in config.resolved.windows_files_for(context.format) {
+        entries.push((*file).clone());
+    }
+    normalize_entries(&mut entries)?;
+    Ok(entries)
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct InstallFiles {

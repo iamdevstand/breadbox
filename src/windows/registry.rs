@@ -275,6 +275,27 @@ pub(crate) fn install_marker(
     }
 }
 
+pub(crate) fn collect(
+    context: &crate::pipeline::BuildContext,
+    format: &str,
+) -> Result<Vec<RegistryValue>> {
+    let mut registry = context
+        .config
+        .breadbox
+        .install
+        .windows
+        .as_ref()
+        .map(|files| files.registry().values().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    registry.extend(crate::components::windows_registry(context)?);
+    registry.push(install_marker(
+        context.config.app_name(),
+        context.config.breadbox.publisher(),
+        format,
+    ));
+    Ok(registry)
+}
+
 pub(crate) fn install_marker_subkey(app_name: &str, publisher: Option<&str>) -> String {
     let publisher = publisher.map(str::trim).filter(|value| !value.is_empty());
     match publisher {

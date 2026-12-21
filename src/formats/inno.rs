@@ -7,7 +7,6 @@ use serde::Deserialize;
 
 use crate::arch::Arch;
 use crate::build_config::BuildConfig;
-use crate::components;
 use crate::config::BreadboxConfig;
 use crate::dependencies::{Dependency, ToolCandidate, preferred_tool_path};
 use crate::formats::{Format, Host};
@@ -156,32 +155,9 @@ fn iscc_path(root: &Path) -> Result<PathBuf> {
 
 fn install_plan(context: &BuildContext) -> Result<InstallPlan> {
     let config = context.config;
-    let binary = config.binary_path();
-    if !binary.is_file() {
-        bail!(
-            "binary not found for profile '{}': {}",
-            config.profile,
-            binary.display()
-        );
-    }
-
     let binary_destination =
         PathBuf::from("bin").join(format!("{}.exe", config.manifest.binary_name));
-    let mut entries = Vec::new();
-    windows_install::push(
-        &mut entries,
-        "binary",
-        binary,
-        &binary_destination,
-        InstallSourceKind::File,
-        false,
-        None,
-    )?;
-    entries.extend(components::windows_files(context)?);
-    for file in config.resolved.windows_files_for(context.format) {
-        entries.push((*file).clone());
-    }
-    windows_install::normalize_entries(&mut entries)?;
+    let entries = windows_install::collect_entries(context, &binary_destination)?;
 
     Ok(InstallPlan {
         binary_destination,
@@ -376,19 +352,7 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         lines.push(file_line(entry, &windows_features)?);
     }
 
-    let mut registry = config
-        .breadbox
-        .install
-        .windows
-        .as_ref()
-        .map(|files| files.registry().values().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
-    registry.extend(components::windows_registry(context)?);
-    registry.push(crate::windows::registry::install_marker(
-        app_name,
-        config.breadbox.publisher(),
-        "inno",
-    ));
+    let registry = crate::windows::registry::collect(context, "inno")?;
     lines.push(String::new());
     lines.push("[Registry]".to_string());
     for entry in &registry {
