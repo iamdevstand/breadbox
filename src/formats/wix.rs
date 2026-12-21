@@ -15,6 +15,7 @@ use crate::formats::{Format, Host};
 use crate::install::{CommonResolvedInstallFile, InstallSourceKind};
 use crate::pipeline::{self, BuildContext};
 use crate::validation::Validation;
+use crate::windows::config::InstallScope;
 use crate::windows::feature::{self as windows_feature, WindowsFeature};
 use crate::windows::install as windows_install;
 use crate::windows::registry::{
@@ -255,7 +256,10 @@ fn package_wxs(
     ));
     xml.push_str(&format!("    UpgradeCode=\"{}\"\n", xml_attr(app_id)));
     xml.push_str("    Compressed=\"yes\"\n");
-    xml.push_str(&format!("    Scope=\"{}\"\n", install_scope(config.arch)));
+    xml.push_str(&format!(
+        "    Scope=\"{}\"\n",
+        wix_package_scope(config.breadbox.windows.install_scope())
+    ));
     xml.push_str("  >\n");
     xml.push_str(
         "    <MajorUpgrade DowngradeErrorMessage=\"A newer version is already installed.\" />\n",
@@ -281,15 +285,20 @@ fn package_wxs(
         "    <Property Id=\"ApplicationFolderName\" Value=\"{}\" />\n",
         xml_attr(app_name)
     ));
-    if license.is_some() {
-        xml.push_str("    <ui:WixUI Id=\"WixUI_Mondo\" />\n");
-    } else {
-        xml.push_str("    <ui:WixUI Id=\"WixUI_FeatureTree\" />\n");
+    match config.breadbox.windows.install_scope() {
+        InstallScope::Choose => {
+            xml.push_str("    <ui:WixUI Id=\"WixUI_Advanced\" />\n");
+            xml.push_str("    <Property Id=\"WixAppFolder\" Value=\"WixPerUserFolder\" />\n");
+        }
+        _ => {
+            if license.is_some() {
+                xml.push_str("    <ui:WixUI Id=\"WixUI_Mondo\" />\n");
+            } else {
+                xml.push_str("    <ui:WixUI Id=\"WixUI_FeatureTree\" />\n");
+            }
+            xml.push_str("    <Property Id=\"WIXUI_INSTALLDIR\" Value=\"APPLICATIONFOLDER\" />\n");
+        }
     }
-    xml.push_str(&format!(
-        "    <Property Id=\"WIXUI_INSTALLDIR\" Value=\"{}\" />\n",
-        app_folder_id(config.arch)
-    ));
     if let Some(license) = license {
         xml.push_str(&format!(
             "    <WixVariable Id=\"WixUILicenseRtf\" Value=\"{}\" />\n",
@@ -313,6 +322,7 @@ fn package_wxs(
     xml.push_str(&directory_tree(
         config.arch,
         app_name,
+        config.breadbox.windows.install_scope(),
         &files.iter().map(|f| f.common.clone()).collect::<Vec<_>>(),
     )?);
     xml.push_str("    <StandardDirectory Id=\"ProgramMenuFolder\">\n");
@@ -329,7 +339,7 @@ fn package_wxs(
     xml.push_str(&marker_search_xml(&marker_subkey)?);
     // Avoid blocking MSI upgrades/reinstalls. Only block when marker exists and this is not an MSI-managed install.
     xml.push_str(
-        "    <Launch Condition=\"Installed OR WIX_UPGRADE_DETECTED OR NOT OTHER_INSTALL_FORMAT OR OTHER_INSTALL_FORMAT ~&lt;&gt; &quot;wix&quot;\" ",
+        "    <Launch Condition=\"Installed OR WIX_UPGRADE_DETECTED OR NOT OTHER_INSTALL_FORMAT OR OTHER_INSTALL_FORMAT ~= &quot;wix&quot;\" ",
     );
     xml.push_str("Message=\"A different installer format for [ProductName] is already installed. Please uninstall it before installing this version.\" />\n\n");
 
@@ -413,6 +423,11 @@ fn package_wxs(
     }
     xml.push_str("    </Feature>\n");
 
+    xml.push_str(&choose_scope_ui_xml(
+        config.arch,
+        config.breadbox.windows.install_scope(),
+    ));
+
     xml.push_str("  </Package>\n");
     xml.push_str("</Wix>\n");
     Ok(xml)
@@ -447,22 +462,93 @@ fn wix_arch(arch: Arch) -> Result<&'static str> {
     }
 }
 
-fn install_scope(_arch: Arch) -> &'static str {
-    "perMachine"
-}
-
-fn app_folder_id(arch: Arch) -> &'static str {
-    match arch {
-        Arch::X86 | Arch::Arm => "APPLICATIONFOLDER",
-        Arch::X86_64 | Arch::Aarch64 => "APPLICATIONFOLDER",
+fn wix_package_scope(scope: crate::windows::config::InstallScope) -> &'static str {
+    match scope {
+        crate::windows::config::InstallScope::User => "perUser",
+        crate::windows::config::InstallScope::Machine => "perMachine",
+        crate::windows::config::InstallScope::Choose => "perUserOrMachine",
     }
 }
 
-fn program_files_id(arch: Arch) -> &'static str {
-    match arch {
+fn install_scope_id(scope: crate::windows::config::InstallScope, arch: Arch) -> &'static str {
+    match scope {
+        crate::windows::config::InstallScope::User => "LocalAppDataFolder",
+        crate::windows::config::InstallScope::Machine
+        | crate::windows::config::InstallScope::Choose => match arch {
+            Arch::X86 | Arch::Arm => "ProgramFilesFolder",
+            Arch::X86_64 | Arch::Aarch64 => "ProgramFiles64Folder",
+        },
+    }
+}
+
+fn choose_scope_ui_xml(arch: Arch, scope: InstallScope) -> String {
+    if scope != InstallScope::Choose {
+        return String::new();
+    }
+
+    let machine_folder = match arch {
         Arch::X86 | Arch::Arm => "ProgramFilesFolder",
         Arch::X86_64 | Arch::Aarch64 => "ProgramFiles64Folder",
+    };
+    let user_scope_action = "BreadboxSetUserAllUsers";
+    let machine_scope_action = "BreadboxSetMachineAllUsers";
+    let user_folder_action = "BreadboxSetPerUserFolder";
+    let machine_folder_action = "BreadboxSetPerMachineFolder";
+
+    let mut out = String::new();
+    out.push_str("    <Property Id=\"BREADBOX_INSTALLSCOPE\" Secure=\"yes\" />\n");
+    out.push_str("    <Property Id=\"APPLICATIONFOLDER\" Secure=\"yes\" />\n");
+    out.push_str(&format!(
+        "    <CustomAction Id=\"{}\" Property=\"ALLUSERS\" Value=\"2\" />\n",
+        user_scope_action
+    ));
+    out.push_str(&format!(
+        "    <CustomAction Id=\"{}\" Property=\"ALLUSERS\" Value=\"1\" />\n",
+        machine_scope_action
+    ));
+    out.push_str(&format!(
+        "    <CustomAction Id=\"{}\" Property=\"APPLICATIONFOLDER\" Value=\"[LocalAppDataFolder]Programs\\[ApplicationFolderName]\" />\n",
+        user_folder_action
+    ));
+    out.push_str(&format!(
+        "    <CustomAction Id=\"{}\" Property=\"APPLICATIONFOLDER\" Value=\"[{}][ApplicationFolderName]\" />\n",
+        machine_folder_action, machine_folder
+    ));
+
+    for sequence in ["InstallUISequence", "InstallExecuteSequence"] {
+        out.push_str(&format!("    <{}>\n", sequence));
+        out.push_str(&format!(
+            "      <Custom Action=\"{}\" Before=\"WixSetDefaultPerUserFolder\" Condition=\"BREADBOX_INSTALLSCOPE = &quot;User&quot;\" />\n",
+            user_scope_action
+        ));
+        out.push_str(&format!(
+            "      <Custom Action=\"{}\" Before=\"WixSetDefaultPerUserFolder\" Condition=\"BREADBOX_INSTALLSCOPE = &quot;Machine&quot;\" />\n",
+            machine_scope_action
+        ));
+        out.push_str(&format!(
+            "      <Custom Action=\"{}\" Before=\"WixSetDefaultPerUserFolder\" Condition=\"BREADBOX_INSTALLSCOPE = &quot;User&quot; AND APPLICATIONFOLDER = &quot;&quot;\" />\n",
+            user_folder_action
+        ));
+        out.push_str(&format!(
+            "      <Custom Action=\"{}\" Before=\"WixSetDefaultPerUserFolder\" Condition=\"BREADBOX_INSTALLSCOPE = &quot;Machine&quot; AND APPLICATIONFOLDER = &quot;&quot;\" />\n",
+            machine_folder_action
+        ));
+        out.push_str(&format!("    </{}>\n", sequence));
     }
+
+    out.push_str("    <UI>\n");
+    out.push_str("      <Publish Dialog=\"InstallScopeDlg\" Control=\"Next\" Property=\"BREADBOX_INSTALLSCOPE\" Value=\"User\" Order=\"10\" Condition=\"WixAppFolder = &quot;WixPerUserFolder&quot;\" />\n");
+    out.push_str("      <Publish Dialog=\"InstallScopeDlg\" Control=\"Next\" Property=\"BREADBOX_INSTALLSCOPE\" Value=\"Machine\" Order=\"11\" Condition=\"WixAppFolder = &quot;WixPerMachineFolder&quot;\" />\n");
+    out.push_str(&format!(
+        "      <Publish Dialog=\"InstallScopeDlg\" Control=\"Next\" Event=\"DoAction\" Value=\"{}\" Order=\"12\" Condition=\"WixAppFolder = &quot;WixPerUserFolder&quot;\" />\n",
+        user_folder_action
+    ));
+    out.push_str(&format!(
+        "      <Publish Dialog=\"InstallScopeDlg\" Control=\"Next\" Event=\"DoAction\" Value=\"{}\" Order=\"13\" Condition=\"WixAppFolder = &quot;WixPerMachineFolder&quot;\" />\n",
+        machine_folder_action
+    ));
+    out.push_str("    </UI>\n");
+    out
 }
 
 fn bitness_attr(arch: Arch) -> &'static str {
@@ -508,6 +594,7 @@ fn registry_uninstall_removes(entry: &RegistryValue) -> bool {
 fn directory_tree(
     arch: Arch,
     app_name: &str,
+    scope: crate::windows::config::InstallScope,
     files: &[CommonResolvedInstallFile],
 ) -> Result<String> {
     let mut dirs: BTreeSet<PathBuf> = BTreeSet::new();
@@ -580,7 +667,7 @@ fn directory_tree(
     let mut out = String::new();
     out.push_str(&format!(
         "    <StandardDirectory Id=\"{}\">\n",
-        program_files_id(arch)
+        install_scope_id(scope, arch)
     ));
     out.push_str(&format!(
         "      <Directory Id=\"APPLICATIONFOLDER\" Name=\"{}\">\n",
@@ -944,7 +1031,7 @@ fn shortcuts_xml(
         ));
         out.push_str("      <RemoveFolder Id=\"CleanStartMenu\" Directory=\"ApplicationProgramsFolder\" On=\"uninstall\" />\n");
         out.push_str(&format!(
-            "      <RegistryValue Root=\"HKMU\" Key=\"Software\\{}\\{}\" Name=\"StartMenuShortcut\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" />\n",
+            "      <RegistryValue Root=\"HKCU\" Key=\"Software\\{}\\{}\" Name=\"StartMenuShortcut\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" />\n",
             xml_attr(publisher), xml_attr(app_name)
         ));
         out.push_str("    </Component>\n\n");
@@ -959,7 +1046,7 @@ fn shortcuts_xml(
             xml_attr(app_name), xml_attr(exe_name)
         ));
         out.push_str(&format!(
-            "      <RegistryValue Root=\"HKMU\" Key=\"Software\\{}\\{}\" Name=\"DesktopShortcut\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" />\n",
+            "      <RegistryValue Root=\"HKCU\" Key=\"Software\\{}\\{}\" Name=\"DesktopShortcut\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" />\n",
             xml_attr(publisher), xml_attr(app_name)
         ));
         out.push_str("    </Component>\n\n");

@@ -7,11 +7,21 @@ use crate::config::BreadboxConfig;
 use crate::project::resolve_path;
 use crate::validation::Validation;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum InstallScope {
+    User,
+    Machine,
+    #[default]
+    Choose,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct WindowsConfig {
     app_id: Option<String>,
     icon: Option<String>,
+    install_scope: InstallScope,
     allow_desktop_shortcut: bool,
     allow_start_menu_shortcut: bool,
 }
@@ -21,6 +31,7 @@ impl Default for WindowsConfig {
         Self {
             app_id: None,
             icon: None,
+            install_scope: InstallScope::default(),
             allow_desktop_shortcut: false,
             allow_start_menu_shortcut: true,
         }
@@ -58,6 +69,10 @@ impl WindowsConfig {
 
     pub(crate) fn allow_start_menu_shortcut(&self) -> bool {
         self.allow_start_menu_shortcut
+    }
+
+    pub(crate) fn install_scope(&self) -> InstallScope {
+        self.install_scope
     }
 }
 

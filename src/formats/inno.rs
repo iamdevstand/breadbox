@@ -201,6 +201,8 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         .inno
         .license_file_path(&config.project_root)?;
     let version_info = version_info_version(&config.manifest.version);
+    let (default_dir_root, privileges_required, privileges_override) =
+        inno_install_scope(config.breadbox.windows.install_scope());
 
     let mut lines = vec![
         "[Setup]".to_string(),
@@ -212,7 +214,8 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         format!("VersionInfoProductName={}", inno_value(app_name)),
         format!("VersionInfoProductVersion={}", inno_value(&version_info)),
         format!(
-            "DefaultDirName=\"{{autopf}}\\{}\"",
+            "DefaultDirName=\"{}\\{}\"",
+            default_dir_root,
             escape_inno_literal(app_name)
         ),
         format!("DefaultGroupName={}", inno_value(app_name)),
@@ -229,11 +232,17 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         "SolidCompression=yes".to_string(),
         "LZMAUseSeparateProcess=yes".to_string(),
         "WizardStyle=dynamic".to_string(),
-        "PrivilegesRequired=lowest".to_string(),
-        "PrivilegesRequiredOverridesAllowed=dialog".to_string(),
+        format!("PrivilegesRequired={privileges_required}"),
+    ];
+    if let Some(privileges_override) = privileges_override {
+        lines.push(format!(
+            "PrivilegesRequiredOverridesAllowed={privileges_override}"
+        ));
+    }
+    lines.extend([
         "CloseApplications=no".to_string(),
         "DisableProgramGroupPage=yes".to_string(),
-    ];
+    ]);
     if config.breadbox.formats.inno.changes_environment {
         lines.push("ChangesEnvironment=yes".to_string());
     }
@@ -440,6 +449,16 @@ fn architecture_lines(arch: Arch) -> Vec<String> {
             "ArchitecturesAllowed=arm64".to_string(),
             "ArchitecturesInstallIn64BitMode=arm64".to_string(),
         ],
+    }
+}
+
+fn inno_install_scope(
+    scope: crate::windows::config::InstallScope,
+) -> (&'static str, &'static str, Option<&'static str>) {
+    match scope {
+        crate::windows::config::InstallScope::Choose => ("{autopf}", "lowest", Some("dialog")),
+        crate::windows::config::InstallScope::User => ("{userpf}", "lowest", None),
+        crate::windows::config::InstallScope::Machine => ("{autopf}", "admin", None),
     }
 }
 
