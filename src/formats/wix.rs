@@ -40,6 +40,65 @@ const WIX_UI_EXTENSION: Dependency = Dependency::preferred_tool_command_with_mes
     WIX_MESSAGE,
 );
 
+const CHOOSE_SCOPE_UI: &str = r#"    <Property Id="BREADBOX_INSTALLSCOPE" Secure="yes" Value="User" />
+    <Property Id="BREADBOX_SCOPE_CHOSEN" Secure="yes" Value="0" />
+    <Property Id="APPLICATIONFOLDER" Secure="yes" />
+    <CustomAction Id="BreadboxSetUserAllUsers" Property="ALLUSERS" Value="2" />
+    <CustomAction Id="BreadboxSetMachineAllUsers" Property="ALLUSERS" Value="1" />
+    <CustomAction Id="BreadboxSetPerUserFolder" Property="APPLICATIONFOLDER" Value="[LocalAppDataFolder]Programs\[ApplicationFolderName]" />
+    <CustomAction Id="BreadboxSetPerMachineFolder" Property="APPLICATIONFOLDER" Value="[{machine_folder}][ApplicationFolderName]" />
+    <InstallUISequence>
+      <Custom Action="BreadboxSetUserAllUsers" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
+      <Custom Action="BreadboxSetMachineAllUsers" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
+      <Custom Action="BreadboxSetPerUserFolder" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot; AND APPLICATIONFOLDER = &quot;&quot;" />
+      <Custom Action="BreadboxSetPerMachineFolder" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot; AND APPLICATIONFOLDER = &quot;&quot;" />
+    </InstallUISequence>
+    <InstallExecuteSequence>
+      <Custom Action="BreadboxSetUserAllUsers" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
+      <Custom Action="BreadboxSetMachineAllUsers" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
+      <Custom Action="BreadboxSetPerUserFolder" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot; AND APPLICATIONFOLDER = &quot;&quot;" />
+      <Custom Action="BreadboxSetPerMachineFolder" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot; AND APPLICATIONFOLDER = &quot;&quot;" />
+    </InstallExecuteSequence>
+    <UI>
+      <Dialog Id="BreadboxScopeDlg" Width="370" Height="270" Title="!(loc.InstallScopeDlg_Title)" KeepModeless="yes">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallScopeDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="373" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="373" Height="0" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="20" Transparent="yes" NoPrefix="yes" Text="!(loc.InstallScopeDlgDescription)" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="!(loc.InstallScopeDlgTitle)" />
+        <Control Id="BothScopes" Type="RadioButtonGroup" X="20" Y="55" Width="330" Height="120" Property="BREADBOX_INSTALLSCOPE" Hidden="yes" ShowCondition="Privileged">
+          <RadioButtonGroup Property="BREADBOX_INSTALLSCOPE">
+            <RadioButton Value="User" X="0" Y="0" Width="295" Height="16" Text="!(loc.InstallScopeDlgPerUser)" />
+            <RadioButton Value="Machine" X="0" Y="60" Width="295" Height="16" Text="!(loc.InstallScopeDlgPerMachine)" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="PerUserDescription" Type="Text" X="33" Y="70" Width="300" Height="36" Hidden="yes" NoPrefix="yes" Text="!(loc.InstallScopeDlgPerUserDescription)" ShowCondition="1" />
+        <Control Id="PerMachineDescription" Type="Text" X="33" Y="131" Width="300" Height="36" Hidden="yes" NoPrefix="yes" Text="!(loc.InstallScopeDlgPerMachineDescription)" ShowCondition="Privileged" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Property="BREADBOX_SCOPE_CHOSEN" Value="1" Order="1" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Property="ALLUSERS" Value="2" Order="2" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Property="ALLUSERS" Value="1" Order="3" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Event="DoAction" Value="BreadboxSetPerUserFolder" Order="4" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Event="DoAction" Value="BreadboxSetPerMachineFolder" Order="5" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="BreadboxScopeDlg" Order="100" Condition="NOT Installed" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="100" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Event="NewDialog" Value="{license_target}" Order="100" />
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="BreadboxScopeDlg" Order="100" Condition="NOT Installed" />
+      <Publish Dialog="CustomizeDlg" Control="Back" Event="NewDialog" Value="{customize_back_target}" Order="100" Condition="NOT Installed" />
+    </UI>
+"#;
+
+const NO_LICENSE_UI: &str = r#"    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="CustomizeDlg" Order="100" Condition="NOT Installed" />
+      <Publish Dialog="CustomizeDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="100" Condition="NOT Installed" />
+    </UI>
+"#;
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct Config {
@@ -233,6 +292,7 @@ fn package_wxs(
         .formats
         .wix
         .license_file_path(&config.project_root)?;
+    let has_license = license.is_some();
     let banner = config
         .breadbox
         .formats
@@ -285,20 +345,12 @@ fn package_wxs(
         "    <Property Id=\"ApplicationFolderName\" Value=\"{}\" />\n",
         xml_attr(app_name)
     ));
-    match config.breadbox.windows.install_scope() {
-        InstallScope::Choose => {
-            xml.push_str("    <ui:WixUI Id=\"WixUI_Advanced\" />\n");
-            xml.push_str("    <Property Id=\"WixAppFolder\" Value=\"WixPerUserFolder\" />\n");
-        }
-        _ => {
-            if license.is_some() {
-                xml.push_str("    <ui:WixUI Id=\"WixUI_Mondo\" />\n");
-            } else {
-                xml.push_str("    <ui:WixUI Id=\"WixUI_FeatureTree\" />\n");
-            }
-            xml.push_str("    <Property Id=\"WIXUI_INSTALLDIR\" Value=\"APPLICATIONFOLDER\" />\n");
-        }
+    if has_license {
+        xml.push_str("    <ui:WixUI Id=\"WixUI_Mondo\" />\n");
+    } else {
+        xml.push_str("    <ui:WixUI Id=\"WixUI_FeatureTree\" />\n");
     }
+    xml.push_str("    <Property Id=\"WIXUI_INSTALLDIR\" Value=\"APPLICATIONFOLDER\" />\n");
     if let Some(license) = license {
         xml.push_str(&format!(
             "    <WixVariable Id=\"WixUILicenseRtf\" Value=\"{}\" />\n",
@@ -423,9 +475,13 @@ fn package_wxs(
     }
     xml.push_str("    </Feature>\n");
 
+    if !has_license {
+        xml.push_str(no_license_ui_xml(config.breadbox.windows.install_scope()));
+    }
     xml.push_str(&choose_scope_ui_xml(
         config.arch,
         config.breadbox.windows.install_scope(),
+        has_license,
     ));
 
     xml.push_str("  </Package>\n");
@@ -481,7 +537,14 @@ fn install_scope_id(scope: crate::windows::config::InstallScope, arch: Arch) -> 
     }
 }
 
-fn choose_scope_ui_xml(arch: Arch, scope: InstallScope) -> String {
+fn no_license_ui_xml(scope: InstallScope) -> &'static str {
+    match scope {
+        InstallScope::Choose => "",
+        InstallScope::User | InstallScope::Machine => NO_LICENSE_UI,
+    }
+}
+
+fn choose_scope_ui_xml(arch: Arch, scope: InstallScope, has_license: bool) -> String {
     if scope != InstallScope::Choose {
         return String::new();
     }
@@ -490,65 +553,15 @@ fn choose_scope_ui_xml(arch: Arch, scope: InstallScope) -> String {
         Arch::X86 | Arch::Arm => "ProgramFilesFolder",
         Arch::X86_64 | Arch::Aarch64 => "ProgramFiles64Folder",
     };
-    let user_scope_action = "BreadboxSetUserAllUsers";
-    let machine_scope_action = "BreadboxSetMachineAllUsers";
-    let user_folder_action = "BreadboxSetPerUserFolder";
-    let machine_folder_action = "BreadboxSetPerMachineFolder";
-
-    let mut out = String::new();
-    out.push_str("    <Property Id=\"BREADBOX_INSTALLSCOPE\" Secure=\"yes\" />\n");
-    out.push_str("    <Property Id=\"APPLICATIONFOLDER\" Secure=\"yes\" />\n");
-    out.push_str(&format!(
-        "    <CustomAction Id=\"{}\" Property=\"ALLUSERS\" Value=\"2\" />\n",
-        user_scope_action
-    ));
-    out.push_str(&format!(
-        "    <CustomAction Id=\"{}\" Property=\"ALLUSERS\" Value=\"1\" />\n",
-        machine_scope_action
-    ));
-    out.push_str(&format!(
-        "    <CustomAction Id=\"{}\" Property=\"APPLICATIONFOLDER\" Value=\"[LocalAppDataFolder]Programs\\[ApplicationFolderName]\" />\n",
-        user_folder_action
-    ));
-    out.push_str(&format!(
-        "    <CustomAction Id=\"{}\" Property=\"APPLICATIONFOLDER\" Value=\"[{}][ApplicationFolderName]\" />\n",
-        machine_folder_action, machine_folder
-    ));
-
-    for sequence in ["InstallUISequence", "InstallExecuteSequence"] {
-        out.push_str(&format!("    <{}>\n", sequence));
-        out.push_str(&format!(
-            "      <Custom Action=\"{}\" Before=\"WixSetDefaultPerUserFolder\" Condition=\"BREADBOX_INSTALLSCOPE = &quot;User&quot;\" />\n",
-            user_scope_action
-        ));
-        out.push_str(&format!(
-            "      <Custom Action=\"{}\" Before=\"WixSetDefaultPerUserFolder\" Condition=\"BREADBOX_INSTALLSCOPE = &quot;Machine&quot;\" />\n",
-            machine_scope_action
-        ));
-        out.push_str(&format!(
-            "      <Custom Action=\"{}\" Before=\"WixSetDefaultPerUserFolder\" Condition=\"BREADBOX_INSTALLSCOPE = &quot;User&quot; AND APPLICATIONFOLDER = &quot;&quot;\" />\n",
-            user_folder_action
-        ));
-        out.push_str(&format!(
-            "      <Custom Action=\"{}\" Before=\"WixSetDefaultPerUserFolder\" Condition=\"BREADBOX_INSTALLSCOPE = &quot;Machine&quot; AND APPLICATIONFOLDER = &quot;&quot;\" />\n",
-            machine_folder_action
-        ));
-        out.push_str(&format!("    </{}>\n", sequence));
-    }
-
-    out.push_str("    <UI>\n");
-    out.push_str("      <Publish Dialog=\"InstallScopeDlg\" Control=\"Next\" Property=\"BREADBOX_INSTALLSCOPE\" Value=\"User\" Order=\"10\" Condition=\"WixAppFolder = &quot;WixPerUserFolder&quot;\" />\n");
-    out.push_str("      <Publish Dialog=\"InstallScopeDlg\" Control=\"Next\" Property=\"BREADBOX_INSTALLSCOPE\" Value=\"Machine\" Order=\"11\" Condition=\"WixAppFolder = &quot;WixPerMachineFolder&quot;\" />\n");
-    out.push_str(&format!(
-        "      <Publish Dialog=\"InstallScopeDlg\" Control=\"Next\" Event=\"DoAction\" Value=\"{}\" Order=\"12\" Condition=\"WixAppFolder = &quot;WixPerUserFolder&quot;\" />\n",
-        user_folder_action
-    ));
-    out.push_str(&format!(
-        "      <Publish Dialog=\"InstallScopeDlg\" Control=\"Next\" Event=\"DoAction\" Value=\"{}\" Order=\"13\" Condition=\"WixAppFolder = &quot;WixPerMachineFolder&quot;\" />\n",
-        machine_folder_action
-    ));
-    out.push_str("    </UI>\n");
-    out
+    let (license_target, customize_back_target) = if has_license {
+        ("LicenseAgreementDlg", "LicenseAgreementDlg")
+    } else {
+        ("CustomizeDlg", "BreadboxScopeDlg")
+    };
+    CHOOSE_SCOPE_UI
+        .replace("{machine_folder}", machine_folder)
+        .replace("{license_target}", license_target)
+        .replace("{customize_back_target}", customize_back_target)
 }
 
 fn bitness_attr(arch: Arch) -> &'static str {
@@ -1075,6 +1088,13 @@ fn resolve_optional_file(
     let path = crate::project::resolve_path(root, value);
     if !path.is_file() {
         bail!("{key} does not exist: {}", path.display());
+    }
+    if fs::metadata(&path)
+        .with_context(|| format!("{key} cannot be read: {}", path.display()))?
+        .len()
+        == 0
+    {
+        return Ok(None);
     }
     if let Some(ext) = required_ext {
         let actual = path.extension().and_then(|v| v.to_str()).unwrap_or("");
