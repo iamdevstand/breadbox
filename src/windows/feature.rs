@@ -14,6 +14,18 @@ pub struct WindowsFeature {
 }
 
 impl WindowsFeature {
+    pub(crate) fn new(
+        title: impl Into<String>,
+        description: Option<String>,
+        default_enabled: bool,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            description,
+            default: default_enabled,
+        }
+    }
+
     pub(crate) fn title(&self) -> &str {
         self.title.trim()
     }

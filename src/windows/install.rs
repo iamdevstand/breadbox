@@ -48,14 +48,14 @@ impl InstallRoot {
         }
     }
 
-    fn is_user_scope(self) -> bool {
+    pub(crate) fn is_user_scope(self) -> bool {
         matches!(
             self,
             Self::UserDocuments | Self::UserProfile | Self::LocalAppData | Self::AppData
         )
     }
 
-    fn is_machine_scope(self) -> bool {
+    pub(crate) fn is_machine_scope(self) -> bool {
         matches!(
             self,
             Self::ProgramFiles | Self::CommonFiles | Self::ProgramData

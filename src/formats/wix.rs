@@ -413,10 +413,23 @@ fn package_wxs(
     // Files
     xml.push_str(&file_components_xml(
         config.arch,
+        app_id,
         files,
         features,
         config.breadbox.windows.install_scope(),
     )?);
+
+    // User profile cleanup
+    let cleanup = user_profile_cleanup_xml(
+        config.arch,
+        app_id,
+        files,
+        features,
+        config.breadbox.windows.install_scope(),
+    )?;
+    for group in cleanup.values() {
+        xml.push_str(group);
+    }
 
     // Registry
     xml.push_str(&registry_components_xml(config.arch, registry, features)?);
@@ -449,6 +462,9 @@ fn package_wxs(
     {
         xml.push_str("      <ComponentGroupRef Id=\"RegistryEntries\" />\n");
     }
+    if cleanup.get(&None).is_some_and(|group| !group.is_empty()) {
+        xml.push_str("      <ComponentGroupRef Id=\"RemoveUserFolders\" />\n");
+    }
     for (feature_id, feature) in features {
         let has_files = files.iter().any(|file| {
             canonical_feature(file.feature.as_deref(), features) == Some(feature_id.as_str())
@@ -478,6 +494,15 @@ fn package_wxs(
             xml.push_str(&format!(
                 "        <ComponentGroupRef Id=\"{}\" />\n",
                 feature_registry_group_id(feature_id)
+            ));
+        }
+        if cleanup
+            .get(&Some(feature_id.clone()))
+            .is_some_and(|group| !group.is_empty())
+        {
+            xml.push_str(&format!(
+                "        <ComponentGroupRef Id=\"{}\" />\n",
+                feature_cleanup_group_id(feature_id)
             ));
         }
         xml.push_str("      </Feature>\n");
@@ -798,17 +823,17 @@ fn component_condition(
 
 fn file_components_xml(
     arch: Arch,
+    app_id: &str,
     files: &[windows_install::ResolvedInstallFile],
     features: &BTreeMap<String, WindowsFeature>,
-    scope: crate::windows::config::InstallScope,
+    scope: InstallScope,
 ) -> Result<String> {
-    let mut groups: BTreeMap<String, Vec<(usize, &windows_install::ResolvedInstallFile)>> =
-        BTreeMap::new();
-    for (index, file) in files.iter().enumerate() {
+    let mut groups: BTreeMap<String, Vec<&windows_install::ResolvedInstallFile>> = BTreeMap::new();
+    for file in files {
         let key = canonical_feature(file.feature.as_deref(), features)
             .unwrap_or("__main__")
             .to_string();
-        groups.entry(key).or_default().push((index, file));
+        groups.entry(key).or_default().push(file);
     }
 
     let mut out = String::new();
@@ -820,7 +845,7 @@ fn file_components_xml(
         };
 
         out.push_str(&format!("    <ComponentGroup Id=\"{}\">\n", group_id));
-        for (index, entry) in entries {
+        for entry in entries {
             let file = &entry.common;
             let root = entry.root;
             let condition = component_condition(entry.condition, scope)
@@ -834,19 +859,24 @@ fn file_components_xml(
                     let file_name = dest.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
                         anyhow!("install file '{}' has invalid filename", file.id)
                     })?;
-                    let comp_id = format!("Cmp_{index}");
-                    let file_id = format!("Fil_{index}");
+                    let key = component_resource_key(root, &dest);
+                    let comp_id = stable_component_id("Cmp", &key);
+                    let file_id = stable_component_id("Fil", &key);
+                    let guid = component_guid(app_id, root, &key);
                     out.push_str(&format!(
-                        "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"*\" Bitness=\"{}\"{condition}>\n",
+                        "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"{}\" Bitness=\"{}\"{condition}>\n",
                         comp_id,
                         dir_ref,
+                        guid,
                         bitness_attr(arch)
                     ));
+                    out.push_str(&user_profile_keypath(root, app_id, &key));
                     out.push_str(&format!(
-                        "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\" KeyPath=\"yes\" />\n",
+                        "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\"{} />\n",
                         file_id,
                         xml_attr(&file.source.display().to_string()),
-                        xml_attr(file_name)
+                        xml_attr(file_name),
+                        file_keypath_attr(root)
                     ));
                     out.push_str("      </Component>\n");
                 }
@@ -855,7 +885,7 @@ fn file_components_xml(
                     let mut collected = Vec::new();
                     collect_dir_files(&file.source, &mut collected)?;
                     collected.sort();
-                    for (j, src) in collected.iter().enumerate() {
+                    for src in &collected {
                         let rel = src.strip_prefix(&file.source).with_context(|| {
                             format!("cannot stage directory {}", file.source.display())
                         })?;
@@ -868,17 +898,21 @@ fn file_components_xml(
                             .ok_or_else(|| {
                                 anyhow!("install file '{}' has invalid filename", file.id)
                             })?;
-                        let comp_id = format!("Cmp_{index}_{j}");
-                        let file_id = format!("Fil_{index}_{j}");
+                        let key = component_resource_key(root, &final_dest);
+                        let comp_id = stable_component_id("Cmp", &key);
+                        let file_id = stable_component_id("Fil", &key);
+                        let guid = component_guid(app_id, root, &key);
                         out.push_str(&format!(
-                            "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"*\" Bitness=\"{}\"{condition}>\n",
-                            comp_id, dir_ref, bitness_attr(arch)
+                            "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"{}\" Bitness=\"{}\"{condition}>\n",
+                            comp_id, dir_ref, guid, bitness_attr(arch)
                         ));
+                        out.push_str(&user_profile_keypath(root, app_id, &key));
                         out.push_str(&format!(
-                            "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\" KeyPath=\"yes\" />\n",
+                            "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\"{} />\n",
                             file_id,
                             xml_attr(&src.display().to_string()),
-                            xml_attr(file_name)
+                            xml_attr(file_name),
+                            file_keypath_attr(root)
                         ));
                         out.push_str("      </Component>\n");
                     }
@@ -889,6 +923,140 @@ fn file_components_xml(
     }
     Ok(out)
 }
+
+fn component_resource_key(root: InstallRoot, dest: &Path) -> String {
+    let normalized = dest.to_string_lossy().replace('\\', "/");
+    format!("{}:{}", root.as_str(), normalized)
+}
+
+fn stable_component_id(prefix: &str, key: &str) -> String {
+    format!("{prefix}_{:016x}", stable_hash(key))
+}
+
+fn user_profile_keypath(root: InstallRoot, app_id: &str, key: &str) -> String {
+    if !root.is_user_scope() {
+        return String::new();
+    }
+    let name = stable_component_id("Value", key);
+    format!(
+        "        <RegistryValue Root=\"HKCU\" Key=\"Software\\Breadbox\\UserInstall\\{app_id}\" Name=\"{name}\" Value=\"1\" Type=\"integer\" KeyPath=\"yes\" />\n"
+    )
+}
+
+fn file_keypath_attr(root: InstallRoot) -> &'static str {
+    if root.is_user_scope() {
+        ""
+    } else {
+        " KeyPath=\"yes\""
+    }
+}
+
+fn component_guid(app_id: &str, root: InstallRoot, key: &str) -> String {
+    if root.is_user_scope() {
+        stable_guid(app_id, key)
+    } else {
+        "*".to_string()
+    }
+}
+
+fn stable_guid(seed: &str, value: &str) -> String {
+    let a = stable_hash(&format!("{seed}:{value}:a"));
+    let b = stable_hash(&format!("{seed}:{value}:b"));
+    let mut bytes = [0_u8; 16];
+    bytes[..8].copy_from_slice(&a.to_le_bytes());
+    bytes[8..].copy_from_slice(&b.to_le_bytes());
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
+    )
+}
+
+fn user_profile_cleanup_xml(
+    arch: Arch,
+    app_id: &str,
+    files: &[windows_install::ResolvedInstallFile],
+    features: &BTreeMap<String, WindowsFeature>,
+    scope: InstallScope,
+) -> Result<BTreeMap<Option<String>, String>> {
+    let mut dirs: BTreeSet<(Option<String>, InstallRoot, PathBuf)> = BTreeSet::new();
+    for entry in files {
+        if !entry.root.is_user_scope() {
+            continue;
+        }
+        let feature = canonical_feature(entry.feature.as_deref(), features).map(str::to_owned);
+        let dest =
+            windows_install::normalize_destination(&entry.common.destination, &entry.common.id)?;
+        let mut cur = PathBuf::new();
+        if let Some(parent) = dest.parent() {
+            for comp in parent.components() {
+                if let Component::Normal(p) = comp {
+                    cur.push(p);
+                    dirs.insert((feature.clone(), entry.root, cur.clone()));
+                }
+            }
+        }
+    }
+    let mut by_feature: BTreeMap<Option<String>, Vec<(InstallRoot, PathBuf)>> = BTreeMap::new();
+    for (feature, root, path) in dirs {
+        by_feature.entry(feature).or_default().push((root, path));
+    }
+    let condition = component_condition(InstallFileCondition::User, scope)
+        .map(|condition| format!(" Condition=\"{condition}\""))
+        .unwrap_or_default();
+
+    let mut out = BTreeMap::new();
+    for (feature, mut paths) in by_feature {
+        paths.sort_by_key(|(_, path)| std::cmp::Reverse(path.components().count()));
+        let group_id = match &feature {
+            Some(feature_id) => feature_cleanup_group_id(feature_id),
+            None => "RemoveUserFolders".to_string(),
+        };
+        let mut xml = format!("    <ComponentGroup Id=\"{}\">\n", group_id);
+        for (root, path) in paths {
+            let dir_ref = dir_id(root, &path);
+            let key = format!(
+                "cleanup:{}:{}",
+                feature.as_deref().unwrap_or("__main__"),
+                component_resource_key(root, &path)
+            );
+            let comp_id = stable_component_id("RmfCmp", &key);
+            let guid = component_guid(app_id, root, &key);
+            let rmf_id = stable_component_id("Rmf", &key);
+            xml.push_str(&format!(
+                "      <Component Id=\"{comp_id}\" Directory=\"{}\" Guid=\"{}\" Bitness=\"{}\"{condition}>\n",
+                dir_ref,
+                guid,
+                bitness_attr(arch)
+            ));
+            xml.push_str(&user_profile_keypath(root, app_id, &key));
+            xml.push_str(&format!(
+                "        <RemoveFolder Id=\"{rmf_id}\" On=\"uninstall\" />\n"
+            ));
+            xml.push_str("      </Component>\n");
+        }
+        xml.push_str("    </ComponentGroup>\n\n");
+        out.insert(feature, xml);
+    }
+    Ok(out)
+}
+
 fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in
         fs::read_dir(dir).with_context(|| format!("cannot read directory: {}", dir.display()))?
@@ -1201,9 +1369,14 @@ fn feature_registry_group_id(feature_id: &str) -> String {
     feature_prefixed_id("Reg", feature_id)
 }
 
+fn feature_cleanup_group_id(feature_id: &str) -> String {
+    feature_prefixed_id("Cleanup", feature_id)
+}
+
 fn feature_prefixed_id(prefix: &str, feature_id: &str) -> String {
-    let sanitized = sanitize_id(feature_id);
     let hash = format!("{:016x}", stable_hash(feature_id));
+    let budget = 38_usize.saturating_sub(prefix.len() + 2 + hash.len());
+    let sanitized: String = sanitize_id(feature_id).chars().take(budget).collect();
     format!("{prefix}_{sanitized}_{hash}")
 }
 
@@ -1313,9 +1486,14 @@ mod tests {
             dir_id(InstallRoot::CommonFiles, Path::new("")),
             "CommonFiles6432Folder"
         );
-        let components =
-            file_components_xml(Arch::X86_64, &files, &BTreeMap::new(), InstallScope::Choose)
-                .unwrap();
+        let components = file_components_xml(
+            Arch::X86_64,
+            "00000000-0000-0000-0000-000000000000",
+            &files,
+            &BTreeMap::new(),
+            InstallScope::Choose,
+        )
+        .unwrap();
         assert!(components.contains("Directory=\"CommonFiles6432Folder\""));
         assert!(components.contains("Directory=\"ProgramFiles6432Folder\""));
     }
@@ -1334,15 +1512,27 @@ mod tests {
                 "WindowsPowerShell/Modules/app/app.psm1",
             ),
         ];
-        let xml = file_components_xml(Arch::X86_64, &files, &BTreeMap::new(), InstallScope::Choose)
-            .unwrap();
+        let xml = file_components_xml(
+            Arch::X86_64,
+            "00000000-0000-0000-0000-000000000000",
+            &files,
+            &BTreeMap::new(),
+            InstallScope::Choose,
+        )
+        .unwrap();
         assert!(xml.contains("Condition=\"NOT ALLUSERS = &quot;1&quot;\""));
         assert!(xml.contains("Condition=\"ALLUSERS = &quot;1&quot;\""));
         assert_eq!(xml.matches("Condition=").count(), 2);
         assert!(
-            !file_components_xml(Arch::X86_64, &files, &BTreeMap::new(), InstallScope::User)
-                .unwrap()
-                .contains("Condition=")
+            !file_components_xml(
+                Arch::X86_64,
+                "00000000-0000-0000-0000-000000000000",
+                &files,
+                &BTreeMap::new(),
+                InstallScope::User
+            )
+            .unwrap()
+            .contains("Condition=")
         );
 
         let ui = choose_scope_ui_xml(Arch::X86_64, InstallScope::Choose, true);
@@ -1362,5 +1552,121 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn feature_ids_stay_within_msi_limit() {
+        let id = "powershell_completion_with_a_very_long_name";
+        for generated in [
+            feature_element_id(id),
+            feature_file_group_id(id),
+            feature_registry_group_id(id),
+            feature_cleanup_group_id(id),
+        ] {
+            assert!(generated.len() <= 38, "{generated} exceeds 38 chars");
+        }
+        assert!(feature_element_id("powershell_completion").starts_with("Feat_powershell_"));
+    }
+
+    #[test]
+    fn user_profile_components_have_stable_guids() {
+        let user = entry(
+            InstallRoot::UserDocuments,
+            InstallFileCondition::User,
+            "PowerShell/Modules/app/app.psm1",
+        );
+        let machine = entry(
+            InstallRoot::ProgramFiles,
+            InstallFileCondition::Admin,
+            "app.exe",
+        );
+
+        let first = file_components_xml(
+            Arch::X86_64,
+            "00000000-0000-0000-0000-000000000000",
+            std::slice::from_ref(&user),
+            &BTreeMap::new(),
+            InstallScope::Choose,
+        )
+        .unwrap();
+        let second = file_components_xml(
+            Arch::X86_64,
+            "00000000-0000-0000-0000-000000000000",
+            &[machine, user],
+            &BTreeMap::new(),
+            InstallScope::Choose,
+        )
+        .unwrap();
+
+        let guid = stable_guid(
+            "00000000-0000-0000-0000-000000000000",
+            &component_resource_key(
+                InstallRoot::UserDocuments,
+                Path::new("PowerShell/Modules/app/app.psm1"),
+            ),
+        );
+        assert!(first.contains(&format!("Guid=\"{guid}\"")));
+        assert!(second.contains(&format!("Guid=\"{guid}\"")));
+        assert_eq!(first.matches("Guid=\"*\"").count(), 0);
+        assert_eq!(second.matches("Guid=\"*\"").count(), 1);
+        assert!(first.contains(
+            "RegistryValue Root=\"HKCU\" Key=\"Software\\Breadbox\\UserInstall\\00000000-0000-0000-0000-000000000000\""
+        ));
+        assert_eq!(first.matches("KeyPath=\"yes\"").count(), 1);
+
+        let cleanup = user_profile_cleanup_xml(
+            Arch::X86_64,
+            "00000000-0000-0000-0000-000000000000",
+            &[entry(
+                InstallRoot::UserDocuments,
+                InstallFileCondition::User,
+                "PowerShell/Modules/app/app.psm1",
+            )],
+            &BTreeMap::new(),
+            InstallScope::Choose,
+        )
+        .unwrap();
+        let main = cleanup.get(&None).unwrap();
+        assert!(main.contains("<ComponentGroup Id=\"RemoveUserFolders\">"));
+        assert!(main.contains("RegistryValue Root=\"HKCU\""));
+        assert!(!main.contains("Guid=\"*\""));
+    }
+
+    #[test]
+    fn cleanup_follows_feature_selection() {
+        let mut featured = entry(
+            InstallRoot::UserDocuments,
+            InstallFileCondition::User,
+            "PowerShell/Modules/app/app.psm1",
+        );
+        featured.feature = Some("powershell_completion".to_string());
+        let unfeatured = entry(
+            InstallRoot::UserProfile,
+            InstallFileCondition::User,
+            ".config/app.conf",
+        );
+        let feature = WindowsFeature::new("PowerShell completions", None, true);
+        let features = BTreeMap::from([("powershell_completion".to_string(), feature)]);
+
+        let cleanup = user_profile_cleanup_xml(
+            Arch::X86_64,
+            "00000000-0000-0000-0000-000000000000",
+            &[featured, unfeatured],
+            &features,
+            InstallScope::Choose,
+        )
+        .unwrap();
+        assert_eq!(cleanup.len(), 2);
+        let main = cleanup.get(&None).unwrap();
+        let optional = cleanup
+            .get(&Some("powershell_completion".to_string()))
+            .unwrap();
+        assert!(main.contains("<ComponentGroup Id=\"RemoveUserFolders\">"));
+        assert!(!main.contains("PowerShell/Modules"));
+        assert!(optional.contains(&format!(
+            "<ComponentGroup Id=\"{}\">",
+            feature_cleanup_group_id("powershell_completion")
+        )));
+        assert!(optional.contains("Condition=\"NOT ALLUSERS = &quot;1&quot;\""));
     }
 }

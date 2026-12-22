@@ -1,4 +1,5 @@
 mod browser_registration;
+mod completions;
 mod license;
 mod third_party_licenses;
 
@@ -27,6 +28,7 @@ static COMPONENTS: &[Component] = &[
     browser_registration::SPEC,
     license::SPEC,
     third_party_licenses::SPEC,
+    completions::SPEC,
 ];
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -35,6 +37,7 @@ pub(crate) struct ComponentsConfig {
     pub(crate) browser_registration: browser_registration::Config,
     pub(crate) license: license::Config,
     pub(crate) third_party_licenses: Option<third_party_licenses::Config>,
+    pub(crate) completions: Option<completions::Config>,
 }
 
 type ValidateFn = fn(&BreadboxConfig, &Path, &[Format]) -> Result<()>;
@@ -43,7 +46,7 @@ type StageLinuxFn = fn(&BuildContext, &Path, &mut Vec<StagedInstallFile>) -> Res
 type WindowsFilesFn = fn(&BuildContext, &mut Vec<ResolvedInstallFile>) -> Result<()>;
 type WindowsRegistryFn = fn(&BuildContext, &mut Vec<RegistryValue>) -> Result<()>;
 type DesktopEntriesFn = fn(&BuildContext, &mut DesktopEntries) -> Result<()>;
-type WindowsFeaturesFn = fn(&BreadboxConfig) -> Result<BTreeMap<String, WindowsFeature>>;
+type WindowsFeaturesFn = fn(&BreadboxConfig, &[Format]) -> Result<BTreeMap<String, WindowsFeature>>;
 
 #[derive(Clone, Copy)]
 enum FormatSupport {
@@ -179,7 +182,7 @@ pub(crate) fn windows_features(
     let mut features = BTreeMap::new();
     for component in enabled_components(&config.components, formats) {
         if let Some(windows_features) = component.windows_features {
-            merge_features(&mut features, windows_features(config)?)?;
+            merge_features(&mut features, windows_features(config, formats)?)?;
         }
     }
     Ok(features)
