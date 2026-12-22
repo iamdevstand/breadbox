@@ -1,5 +1,6 @@
 mod browser_registration;
 mod license;
+mod third_party_licenses;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,13 +23,18 @@ use crate::windows::feature::{WindowsFeature, merge_features};
 use crate::windows::install::ResolvedInstallFile;
 use crate::windows::registry::{self, RegistryValue};
 
-static COMPONENTS: &[Component] = &[browser_registration::SPEC, license::SPEC];
+static COMPONENTS: &[Component] = &[
+    browser_registration::SPEC,
+    license::SPEC,
+    third_party_licenses::SPEC,
+];
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct ComponentsConfig {
     pub(crate) browser_registration: browser_registration::Config,
     pub(crate) license: license::Config,
+    pub(crate) third_party_licenses: Option<third_party_licenses::Config>,
 }
 
 type ValidateFn = fn(&BreadboxConfig, &Path, &[Format]) -> Result<()>;
