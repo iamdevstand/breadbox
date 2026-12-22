@@ -12,12 +12,12 @@ use crate::cargo_manifest::CargoManifest;
 use crate::config::BreadboxConfig;
 use crate::dependencies::{Dependency, ToolCandidate, preferred_tool_path};
 use crate::formats::{Format, Host};
-use crate::install::{CommonResolvedInstallFile, InstallSourceKind};
+use crate::install::InstallSourceKind;
 use crate::pipeline::{self, BuildContext};
 use crate::validation::Validation;
 use crate::windows::config::InstallScope;
 use crate::windows::feature::{self as windows_feature, WindowsFeature};
-use crate::windows::install as windows_install;
+use crate::windows::install::{self as windows_install, InstallFileCondition, InstallRoot};
 use crate::windows::registry::{
     InstallBase, RegistryFlag, RegistryRoot, RegistryValue, RegistryValueData, RegistryValueKind,
     parse_binary_bytes, parse_integer,
@@ -44,18 +44,24 @@ const CHOOSE_SCOPE_UI: &str = r#"    <Property Id="BREADBOX_INSTALLSCOPE" Secure
     <Property Id="BREADBOX_SCOPE_CHOSEN" Secure="yes" Value="0" />
     <Property Id="APPLICATIONFOLDER" Secure="yes" />
     <CustomAction Id="BreadboxSetUserAllUsers" Property="ALLUSERS" Value="2" />
+    <CustomAction Id="BreadboxSetUserInstallPerUser" Property="MSIINSTALLPERUSER" Value="1" />
+    <CustomAction Id="BreadboxClearInstallPerUser" Property="MSIINSTALLPERUSER" Value="" />
     <CustomAction Id="BreadboxSetMachineAllUsers" Property="ALLUSERS" Value="1" />
     <CustomAction Id="BreadboxSetPerUserFolder" Property="APPLICATIONFOLDER" Value="[LocalAppDataFolder]Programs\[ApplicationFolderName]" />
     <CustomAction Id="BreadboxSetPerMachineFolder" Property="APPLICATIONFOLDER" Value="[{machine_folder}][ApplicationFolderName]" />
     <InstallUISequence>
       <Custom Action="BreadboxSetUserAllUsers" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
+      <Custom Action="BreadboxSetUserInstallPerUser" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
       <Custom Action="BreadboxSetMachineAllUsers" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
+      <Custom Action="BreadboxClearInstallPerUser" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
       <Custom Action="BreadboxSetPerUserFolder" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot; AND APPLICATIONFOLDER = &quot;&quot;" />
       <Custom Action="BreadboxSetPerMachineFolder" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot; AND APPLICATIONFOLDER = &quot;&quot;" />
     </InstallUISequence>
     <InstallExecuteSequence>
       <Custom Action="BreadboxSetUserAllUsers" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
+      <Custom Action="BreadboxSetUserInstallPerUser" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
       <Custom Action="BreadboxSetMachineAllUsers" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
+      <Custom Action="BreadboxClearInstallPerUser" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
       <Custom Action="BreadboxSetPerUserFolder" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot; AND APPLICATIONFOLDER = &quot;&quot;" />
       <Custom Action="BreadboxSetPerMachineFolder" Before="CostFinalize" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot; AND APPLICATIONFOLDER = &quot;&quot;" />
     </InstallExecuteSequence>
@@ -82,9 +88,11 @@ const CHOOSE_SCOPE_UI: &str = r#"    <Property Id="BREADBOX_INSTALLSCOPE" Secure
       </Dialog>
       <Publish Dialog="BreadboxScopeDlg" Control="Next" Property="BREADBOX_SCOPE_CHOSEN" Value="1" Order="1" />
       <Publish Dialog="BreadboxScopeDlg" Control="Next" Property="ALLUSERS" Value="2" Order="2" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
-      <Publish Dialog="BreadboxScopeDlg" Control="Next" Property="ALLUSERS" Value="1" Order="3" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
-      <Publish Dialog="BreadboxScopeDlg" Control="Next" Event="DoAction" Value="BreadboxSetPerUserFolder" Order="4" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
-      <Publish Dialog="BreadboxScopeDlg" Control="Next" Event="DoAction" Value="BreadboxSetPerMachineFolder" Order="5" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Property="MSIINSTALLPERUSER" Value="1" Order="3" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Property="MSIINSTALLPERUSER" Order="4" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Property="ALLUSERS" Value="1" Order="5" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Event="DoAction" Value="BreadboxSetPerUserFolder" Order="6" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;User&quot;" />
+      <Publish Dialog="BreadboxScopeDlg" Control="Next" Event="DoAction" Value="BreadboxSetPerMachineFolder" Order="7" Condition="BREADBOX_SCOPE_CHOSEN = &quot;1&quot; AND BREADBOX_INSTALLSCOPE = &quot;Machine&quot;" />
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="BreadboxScopeDlg" Order="100" Condition="NOT Installed" />
       <Publish Dialog="BreadboxScopeDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="100" />
       <Publish Dialog="BreadboxScopeDlg" Control="Next" Event="NewDialog" Value="{license_target}" Order="100" />
@@ -375,7 +383,7 @@ fn package_wxs(
         config.arch,
         app_name,
         config.breadbox.windows.install_scope(),
-        &files.iter().map(|f| f.common.clone()).collect::<Vec<_>>(),
+        files,
     )?);
     xml.push_str("    <StandardDirectory Id=\"ProgramMenuFolder\">\n");
     xml.push_str(&format!(
@@ -396,7 +404,12 @@ fn package_wxs(
     xml.push_str("Message=\"A different installer format for [ProductName] is already installed. Please uninstall it before installing this version.\" />\n\n");
 
     // Files
-    xml.push_str(&file_components_xml(config.arch, files, features)?);
+    xml.push_str(&file_components_xml(
+        config.arch,
+        files,
+        features,
+        config.breadbox.windows.install_scope(),
+    )?);
 
     // Registry
     xml.push_str(&registry_components_xml(config.arch, registry, features)?);
@@ -608,11 +621,15 @@ fn directory_tree(
     arch: Arch,
     app_name: &str,
     scope: crate::windows::config::InstallScope,
-    files: &[CommonResolvedInstallFile],
+    files: &[windows_install::ResolvedInstallFile],
 ) -> Result<String> {
-    let mut dirs: BTreeSet<PathBuf> = BTreeSet::new();
-    dirs.insert(PathBuf::new());
-    for file in files {
+    let mut by_root: BTreeMap<InstallRoot, BTreeSet<PathBuf>> =
+        BTreeMap::from([(InstallRoot::App, BTreeSet::from([PathBuf::new()]))]);
+    for entry in files {
+        let file = &entry.common;
+        let dirs = by_root
+            .entry(entry.root)
+            .or_insert_with(|| BTreeSet::from([PathBuf::new()]));
         let destinations: Vec<PathBuf> = match file.kind {
             InstallSourceKind::File => vec![windows_install::normalize_destination(
                 &file.destination,
@@ -644,13 +661,57 @@ fn directory_tree(
             }
         }
     }
-    // build tree structure
-    #[derive(Default)]
-    struct Node {
-        children: BTreeMap<String, Node>,
+
+    let mut out = String::new();
+    for (root, dirs) in &by_root {
+        let node = tree_node(dirs);
+        match root {
+            InstallRoot::App => {
+                out.push_str(&format!(
+                    "    <StandardDirectory Id=\"{}\">\n",
+                    install_scope_id(scope, arch)
+                ));
+                out.push_str(&format!(
+                    "      <Directory Id=\"APPLICATIONFOLDER\" Name=\"{}\">\n",
+                    xml_attr(app_name)
+                ));
+                render_tree(*root, &node, Path::new(""), &mut out);
+                out.push_str("      </Directory>\n");
+                out.push_str("    </StandardDirectory>\n\n");
+            }
+            InstallRoot::UserProfile => {
+                out.push_str("    <Directory Id=\"TARGETDIR\" Name=\"SourceDir\">\n");
+                out.push_str("      <Directory Id=\"BREADBOX_USERPROFILE\">\n");
+                render_tree(*root, &node, Path::new(""), &mut out);
+                out.push_str("      </Directory>\n");
+                out.push_str("    </Directory>\n\n");
+            }
+            _ => {
+                out.push_str(&format!(
+                    "    <StandardDirectory Id=\"{}\">\n",
+                    root_directory_id(*root)
+                ));
+                render_tree(*root, &node, Path::new(""), &mut out);
+                out.push_str("    </StandardDirectory>\n\n");
+            }
+        }
     }
-    let mut root = Node::default();
-    for dir in &dirs {
+    if by_root.contains_key(&InstallRoot::UserProfile) {
+        out.push_str(
+            "    <SetProperty Id=\"BREADBOX_USERPROFILE\" Value=\"[%USERPROFILE]\" Before=\"CostFinalize\" Sequence=\"both\" Condition=\"NOT BREADBOX_USERPROFILE AND %USERPROFILE\" />\n\n",
+        );
+    }
+    Ok(out)
+}
+
+#[derive(Default)]
+struct TreeNode {
+    children: BTreeMap<String, TreeNode>,
+}
+
+fn tree_node(dirs: &BTreeSet<PathBuf>) -> TreeNode {
+    let mut root = TreeNode::default();
+    for dir in dirs {
         if dir.as_os_str().is_empty() {
             continue;
         }
@@ -662,40 +723,39 @@ fn directory_tree(
             }
         }
     }
-
-    fn render(node: &Node, path: &Path, out: &mut String) {
-        for (name, child) in &node.children {
-            let child_path = path.join(name);
-            let id = dir_id(&child_path);
-            out.push_str(&format!(
-                "        <Directory Id=\"{}\" Name=\"{}\">\n",
-                id,
-                xml_attr(name)
-            ));
-            render(child, &child_path, out);
-            out.push_str("        </Directory>\n");
-        }
-    }
-
-    let mut out = String::new();
-    out.push_str(&format!(
-        "    <StandardDirectory Id=\"{}\">\n",
-        install_scope_id(scope, arch)
-    ));
-    out.push_str(&format!(
-        "      <Directory Id=\"APPLICATIONFOLDER\" Name=\"{}\">\n",
-        xml_attr(app_name)
-    ));
-    // render children of root (which includes bin etc.)
-    render(&root, Path::new(""), &mut out);
-    out.push_str("      </Directory>\n");
-    out.push_str("    </StandardDirectory>\n\n");
-    Ok(out)
+    root
 }
 
-fn dir_id(path: &Path) -> String {
+fn render_tree(root: InstallRoot, node: &TreeNode, path: &Path, out: &mut String) {
+    for (name, child) in &node.children {
+        let child_path = path.join(name);
+        let id = dir_id(root, &child_path);
+        out.push_str(&format!(
+            "        <Directory Id=\"{}\" Name=\"{}\">\n",
+            id,
+            xml_attr(name)
+        ));
+        render_tree(root, child, &child_path, out);
+        out.push_str("        </Directory>\n");
+    }
+}
+
+fn root_directory_id(root: InstallRoot) -> &'static str {
+    match root {
+        InstallRoot::App => "APPLICATIONFOLDER",
+        InstallRoot::UserDocuments => "PersonalFolder",
+        InstallRoot::UserProfile => "BREADBOX_USERPROFILE",
+        InstallRoot::LocalAppData => "LocalAppDataFolder",
+        InstallRoot::AppData => "AppDataFolder",
+        InstallRoot::ProgramFiles => "ProgramFiles6432Folder",
+        InstallRoot::CommonFiles => "CommonFiles6432Folder",
+        InstallRoot::ProgramData => "CommonAppDataFolder",
+    }
+}
+
+fn dir_id(root: InstallRoot, path: &Path) -> String {
     if path.as_os_str().is_empty() {
-        return "APPLICATIONFOLDER".to_string();
+        return root_directory_id(root).to_string();
     }
     let mut id = String::from("Dir_");
     for ch in path.to_string_lossy().chars() {
@@ -705,10 +765,8 @@ fn dir_id(path: &Path) -> String {
             id.push('_');
         }
     }
-    let hash = format!(
-        "{:016x}",
-        stable_hash(&path.to_string_lossy().to_lowercase())
-    );
+    let key = format!("{:?}:{}", root, path.to_string_lossy().to_lowercase());
+    let hash = format!("{:016x}", stable_hash(&key));
     if id.len() > 39 {
         id.truncate(39);
     }
@@ -716,10 +774,26 @@ fn dir_id(path: &Path) -> String {
     id.push_str(&hash);
     id
 }
+
+fn component_condition(
+    condition: InstallFileCondition,
+    scope: crate::windows::config::InstallScope,
+) -> Option<String> {
+    if scope != crate::windows::config::InstallScope::Choose {
+        return None;
+    }
+    match condition {
+        InstallFileCondition::Any => None,
+        InstallFileCondition::User => Some(xml_attr("NOT ALLUSERS = \"1\"")),
+        InstallFileCondition::Admin => Some(xml_attr("ALLUSERS = \"1\"")),
+    }
+}
+
 fn file_components_xml(
     arch: Arch,
     files: &[windows_install::ResolvedInstallFile],
     features: &BTreeMap<String, WindowsFeature>,
+    scope: crate::windows::config::InstallScope,
 ) -> Result<String> {
     let mut groups: BTreeMap<String, Vec<(usize, &windows_install::ResolvedInstallFile)>> =
         BTreeMap::new();
@@ -739,24 +813,24 @@ fn file_components_xml(
         };
 
         out.push_str(&format!("    <ComponentGroup Id=\"{}\">\n", group_id));
-        for (index, file) in entries {
-            let file = &file.common;
+        for (index, entry) in entries {
+            let file = &entry.common;
+            let root = entry.root;
+            let condition = component_condition(entry.condition, scope)
+                .map(|condition| format!(" Condition=\"{condition}\""))
+                .unwrap_or_default();
             let dest = windows_install::normalize_destination(&file.destination, &file.id)?;
             match file.kind {
                 InstallSourceKind::File => {
                     let dir = dest.parent().unwrap_or_else(|| Path::new(""));
-                    let dir_ref = if dir.as_os_str().is_empty() {
-                        "APPLICATIONFOLDER".to_string()
-                    } else {
-                        dir_id(dir)
-                    };
+                    let dir_ref = dir_id(root, dir);
                     let file_name = dest.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
                         anyhow!("install file '{}' has invalid filename", file.id)
                     })?;
                     let comp_id = format!("Cmp_{index}");
                     let file_id = format!("Fil_{index}");
                     out.push_str(&format!(
-                        "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"*\" Bitness=\"{}\">\n",
+                        "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"*\" Bitness=\"{}\"{condition}>\n",
                         comp_id,
                         dir_ref,
                         bitness_attr(arch)
@@ -780,11 +854,7 @@ fn file_components_xml(
                         })?;
                         let final_dest = base_dest.join(rel);
                         let dir = final_dest.parent().unwrap_or_else(|| Path::new(""));
-                        let dir_ref = if dir.as_os_str().is_empty() {
-                            "APPLICATIONFOLDER".to_string()
-                        } else {
-                            dir_id(dir)
-                        };
+                        let dir_ref = dir_id(root, dir);
                         let file_name = final_dest
                             .file_name()
                             .and_then(|n| n.to_str())
@@ -794,7 +864,7 @@ fn file_components_xml(
                         let comp_id = format!("Cmp_{index}_{j}");
                         let file_id = format!("Fil_{index}_{j}");
                         out.push_str(&format!(
-                            "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"*\" Bitness=\"{}\">\n",
+                            "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"*\" Bitness=\"{}\"{condition}>\n",
                             comp_id, dir_ref, bitness_attr(arch)
                         ));
                         out.push_str(&format!(
@@ -1149,4 +1219,141 @@ fn sanitize_id(value: &str) -> String {
         out.truncate(32);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::install::CommonResolvedInstallFile;
+
+    fn entry(
+        root: InstallRoot,
+        condition: InstallFileCondition,
+        destination: &str,
+    ) -> windows_install::ResolvedInstallFile {
+        windows_install::ResolvedInstallFile {
+            common: CommonResolvedInstallFile {
+                id: "x".to_owned(),
+                source: PathBuf::from("source.psm1"),
+                destination: PathBuf::from(destination),
+                kind: InstallSourceKind::File,
+                force: false,
+                formats: None,
+            },
+            feature: None,
+            root,
+            condition,
+        }
+    }
+
+    #[test]
+    fn roots_emit_distinct_directories() {
+        let files = vec![
+            entry(InstallRoot::App, InstallFileCondition::Any, "bin/app.exe"),
+            entry(
+                InstallRoot::UserDocuments,
+                InstallFileCondition::User,
+                "PowerShell/Modules/app/app.psm1",
+            ),
+            entry(
+                InstallRoot::CommonFiles,
+                InstallFileCondition::Admin,
+                "app.psm1",
+            ),
+            entry(
+                InstallRoot::UserProfile,
+                InstallFileCondition::User,
+                ".config/app.conf",
+            ),
+            entry(
+                InstallRoot::LocalAppData,
+                InstallFileCondition::User,
+                "App/cache.dat",
+            ),
+            entry(
+                InstallRoot::AppData,
+                InstallFileCondition::User,
+                "App/settings.dat",
+            ),
+            entry(
+                InstallRoot::ProgramFiles,
+                InstallFileCondition::Admin,
+                "tool.exe",
+            ),
+            entry(
+                InstallRoot::ProgramData,
+                InstallFileCondition::Admin,
+                "App/state.dat",
+            ),
+        ];
+        let tree = directory_tree(Arch::X86_64, "App", InstallScope::Choose, &files).unwrap();
+        assert!(tree.contains("<StandardDirectory Id=\"ProgramFiles64Folder\">"));
+        assert!(tree.contains("<StandardDirectory Id=\"PersonalFolder\">"));
+        assert!(tree.contains("<StandardDirectory Id=\"CommonFiles6432Folder\">"));
+        assert!(tree.contains("<Directory Id=\"BREADBOX_USERPROFILE\">"));
+        assert!(tree.contains("<StandardDirectory Id=\"LocalAppDataFolder\">"));
+        assert!(tree.contains("<StandardDirectory Id=\"AppDataFolder\">"));
+        assert!(tree.contains("<StandardDirectory Id=\"ProgramFiles6432Folder\">"));
+        assert!(tree.contains("<StandardDirectory Id=\"CommonAppDataFolder\">"));
+        assert!(tree.contains("SetProperty Id=\"BREADBOX_USERPROFILE\""));
+
+        let path = Path::new("PowerShell/Modules/app");
+        assert_ne!(
+            dir_id(InstallRoot::App, path),
+            dir_id(InstallRoot::UserDocuments, path)
+        );
+        assert_eq!(
+            dir_id(InstallRoot::CommonFiles, Path::new("")),
+            "CommonFiles6432Folder"
+        );
+        let components =
+            file_components_xml(Arch::X86_64, &files, &BTreeMap::new(), InstallScope::Choose)
+                .unwrap();
+        assert!(components.contains("Directory=\"CommonFiles6432Folder\""));
+        assert!(components.contains("Directory=\"ProgramFiles6432Folder\""));
+    }
+
+    #[test]
+    fn conditions_follow_condition_and_scope() {
+        let files = vec![
+            entry(
+                InstallRoot::UserDocuments,
+                InstallFileCondition::User,
+                "PowerShell/Modules/app/app.psm1",
+            ),
+            entry(
+                InstallRoot::CommonFiles,
+                InstallFileCondition::Admin,
+                "WindowsPowerShell/Modules/app/app.psm1",
+            ),
+        ];
+        let xml = file_components_xml(Arch::X86_64, &files, &BTreeMap::new(), InstallScope::Choose)
+            .unwrap();
+        assert!(xml.contains("Condition=\"NOT ALLUSERS = &quot;1&quot;\""));
+        assert!(xml.contains("Condition=\"ALLUSERS = &quot;1&quot;\""));
+        assert_eq!(xml.matches("Condition=").count(), 2);
+        assert!(
+            !file_components_xml(Arch::X86_64, &files, &BTreeMap::new(), InstallScope::User)
+                .unwrap()
+                .contains("Condition=")
+        );
+
+        let ui = choose_scope_ui_xml(Arch::X86_64, InstallScope::Choose, true);
+        assert_eq!(
+            ui.matches("Custom Action=\"BreadboxSetUserInstallPerUser\" Before=\"CostFinalize\"")
+                .count(),
+            2
+        );
+        assert_eq!(
+            ui.matches("Custom Action=\"BreadboxClearInstallPerUser\" Before=\"CostFinalize\"")
+                .count(),
+            2
+        );
+        assert!(ui.contains("Property=\"MSIINSTALLPERUSER\" Value=\"1\""));
+        assert_eq!(
+            ui.matches("Control=\"Next\" Property=\"MSIINSTALLPERUSER\"")
+                .count(),
+            2
+        );
+    }
 }

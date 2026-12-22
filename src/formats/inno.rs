@@ -14,7 +14,7 @@ use crate::install::InstallSourceKind;
 use crate::pipeline::{self, BuildContext};
 use crate::project::resolve_path;
 use crate::validation::Validation;
-use crate::windows::install as windows_install;
+use crate::windows::install::{self as windows_install, InstallFileCondition, InstallRoot};
 use crate::windows::registry::{
     InstallBase, RegistryFlag, RegistryRoot, RegistryValue, RegistryValueData, RegistryValueKind,
     parse_binary_bytes, parse_integer,
@@ -102,6 +102,8 @@ struct InstallEntry {
     destination: PathBuf,
     kind: InstallSourceKind,
     feature: Option<String>,
+    root: InstallRoot,
+    condition: InstallFileCondition,
 }
 
 fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
@@ -168,6 +170,8 @@ fn install_plan(context: &BuildContext) -> Result<InstallPlan> {
                 destination: entry.common.destination,
                 kind: entry.common.kind,
                 feature: entry.feature,
+                root: entry.root,
+                condition: entry.condition,
             })
             .collect(),
     })
@@ -201,8 +205,8 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         .inno
         .license_file_path(&config.project_root)?;
     let version_info = version_info_version(&config.manifest.version);
-    let (default_dir_root, privileges_required, privileges_override) =
-        inno_install_scope(config.breadbox.windows.install_scope());
+    let scope = config.breadbox.windows.install_scope();
+    let (default_dir_root, privileges_required, privileges_override) = inno_install_scope(scope);
 
     let mut lines = vec![
         "[Setup]".to_string(),
@@ -358,7 +362,7 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
     lines.extend([String::new(), "[Files]".to_string()]);
 
     for entry in &plan.entries {
-        lines.push(file_line(entry, &windows_features)?);
+        lines.push(file_line(entry, &windows_features, scope)?);
     }
 
     let registry = crate::windows::registry::collect(context, "inno")?;
@@ -389,6 +393,7 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
 fn file_line(
     entry: &InstallEntry,
     features: &std::collections::BTreeMap<String, crate::windows::feature::WindowsFeature>,
+    scope: crate::windows::config::InstallScope,
 ) -> Result<String> {
     let source = entry.source.display().to_string();
     let mut line = match entry.kind {
@@ -403,14 +408,14 @@ fn file_line(
             format!(
                 "Source: {}; DestDir: \"{}\"; DestName: {}; Flags: ignoreversion",
                 inno_value(&source),
-                app_dir(parent),
+                root_dir(entry.root, parent),
                 inno_value(&name)
             )
         }
         InstallSourceKind::Dir => format!(
             "Source: {}; DestDir: \"{}\"; Flags: ignoreversion recursesubdirs createallsubdirs",
             inno_value(&format!("{source}\\*")),
-            app_dir(&entry.destination)
+            root_dir(entry.root, &entry.destination)
         ),
     };
     if let Some(feature) = &entry.feature {
@@ -418,15 +423,42 @@ fn file_line(
             crate::windows::feature::canonical_feature_id(features, feature).unwrap_or(feature);
         line.push_str(&format!("; Components: {}", inno_value(feature)));
     }
+    if let Some(check) = file_condition(entry.condition, scope) {
+        line.push_str(&format!("; Check: {check}"));
+    }
     Ok(line)
 }
 
-fn app_dir(path: &Path) -> String {
+fn file_condition(
+    condition: InstallFileCondition,
+    scope: crate::windows::config::InstallScope,
+) -> Option<&'static str> {
+    if scope != crate::windows::config::InstallScope::Choose {
+        return None;
+    }
+    match condition {
+        InstallFileCondition::Any => None,
+        InstallFileCondition::User => Some("not IsAdminInstallMode"),
+        InstallFileCondition::Admin => Some("IsAdminInstallMode"),
+    }
+}
+
+fn root_dir(root: InstallRoot, path: &Path) -> String {
+    let prefix = match root {
+        InstallRoot::App => "{app}",
+        InstallRoot::UserDocuments => "{userdocs}",
+        InstallRoot::UserProfile => "{userprofile}",
+        InstallRoot::LocalAppData => "{localappdata}",
+        InstallRoot::AppData => "{userappdata}",
+        InstallRoot::ProgramFiles => "{autopf}",
+        InstallRoot::CommonFiles => "{autocf}",
+        InstallRoot::ProgramData => "{commonappdata}",
+    };
     let path = path.to_string_lossy().replace('/', "\\");
     if path.is_empty() {
-        "{app}".to_string()
+        prefix.to_string()
     } else {
-        format!("{{app}}\\{}", escape_inno_literal(path))
+        format!("{prefix}\\{}", escape_inno_literal(&path))
     }
 }
 
@@ -787,4 +819,82 @@ fn resolve_optional_file(value: Option<&str>, key: &str, root: &Path) -> Result<
         bail!("{key} does not exist: {}", path.display());
     }
     Ok(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(
+        root: InstallRoot,
+        condition: InstallFileCondition,
+        destination: &str,
+    ) -> InstallEntry {
+        InstallEntry {
+            source: PathBuf::from("source.psm1"),
+            destination: PathBuf::from(destination),
+            kind: InstallSourceKind::File,
+            feature: None,
+            root,
+            condition,
+        }
+    }
+
+    #[test]
+    fn root_dirs_and_checks_follow_root_condition_and_scope() {
+        let features = std::collections::BTreeMap::new();
+        let scope = crate::windows::config::InstallScope::Choose;
+        let user = file_line(
+            &entry(
+                InstallRoot::UserDocuments,
+                InstallFileCondition::User,
+                "PowerShell/Modules/breadbox/breadbox.psm1",
+            ),
+            &features,
+            scope,
+        )
+        .unwrap();
+        let admin = file_line(
+            &entry(
+                InstallRoot::CommonFiles,
+                InstallFileCondition::Admin,
+                "WindowsPowerShell/Modules/breadbox/breadbox.psm1",
+            ),
+            &features,
+            scope,
+        )
+        .unwrap();
+        let fixed = file_line(
+            &entry(
+                InstallRoot::UserDocuments,
+                InstallFileCondition::User,
+                "PowerShell/Modules/breadbox/breadbox.psm1",
+            ),
+            &features,
+            crate::windows::config::InstallScope::User,
+        )
+        .unwrap();
+        assert!(user.contains("DestDir: \"{userdocs}\\PowerShell\\Modules\\breadbox\""));
+        assert!(user.contains("Check: not IsAdminInstallMode"));
+        assert!(admin.contains("DestDir: \"{autocf}\\WindowsPowerShell\\Modules\\breadbox\""));
+        assert!(admin.contains("Check: IsAdminInstallMode"));
+        assert!(!fixed.contains("Check:"));
+        assert_eq!(root_dir(InstallRoot::App, Path::new("")), "{app}");
+        assert_eq!(
+            root_dir(InstallRoot::ProgramFiles, Path::new("Breadbox")),
+            "{autopf}\\Breadbox"
+        );
+        assert_eq!(
+            root_dir(InstallRoot::ProgramData, Path::new("Breadbox")),
+            "{commonappdata}\\Breadbox"
+        );
+        assert_eq!(
+            root_dir(InstallRoot::LocalAppData, Path::new("Breadbox")),
+            "{localappdata}\\Breadbox"
+        );
+        assert_eq!(
+            root_dir(InstallRoot::UserProfile, Path::new(".config")),
+            "{userprofile}\\.config"
+        );
+    }
 }
