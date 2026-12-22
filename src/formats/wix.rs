@@ -172,6 +172,13 @@ fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {
     let mut validation = Validation::new();
     validation.check(config.formats.wix.validate(root));
     validation.check(validate_app_name(config.app_name("")));
+    validation.check(
+        config
+            .windows
+            .has_icon()
+            .then_some(())
+            .ok_or_else(|| anyhow::anyhow!("windows.icon is required for wix builds")),
+    );
     if let Some(windows) = &config.install.windows {
         for (id, value) in windows.registry() {
             validation.check(validate_registry_kind(id, value));

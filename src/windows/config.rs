@@ -63,6 +63,10 @@ impl WindowsConfig {
         Ok(Some(path))
     }
 
+    pub fn has_icon(&self) -> bool {
+        self.icon.as_deref().is_some_and(|icon| !icon.is_empty())
+    }
+
     pub(crate) fn allow_desktop_shortcut(&self) -> bool {
         self.allow_desktop_shortcut
     }
