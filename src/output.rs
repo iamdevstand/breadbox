@@ -294,6 +294,19 @@ pub(crate) fn step_finish(step: StepRef<'_>, elapsed: Duration) {
     let StepRef::Format(name) = step else {
         return;
     };
+    finish_banner(name, elapsed);
+}
+
+pub(crate) fn prepare_start(name: &str) {
+    anstream::println!("{STEP}→ preparing component {name}{STEP:#}");
+    let _ = anstream::stdout().flush();
+}
+
+pub(crate) fn prepare_finish(name: &str, elapsed: Duration) {
+    finish_banner(name, elapsed);
+}
+
+fn finish_banner(name: &str, elapsed: Duration) {
     let label = format!("{name} finished in {}", format_elapsed(elapsed));
     let dashes = 64usize.saturating_sub(label.chars().count() + 4);
     anstream::println!("{MUTED}  ── {label} {}{MUTED:#}", "─".repeat(dashes));

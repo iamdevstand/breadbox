@@ -4,15 +4,18 @@ mod license;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use crate::build_config::BuildConfig;
+use crate::cancel;
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
 use crate::linux::desktop::DesktopEntries;
 use crate::linux::staging::StagedInstallFile;
+use crate::output;
 use crate::pipeline::BuildContext;
 use crate::validation::Validation;
 use crate::windows::feature::{WindowsFeature, merge_features};
@@ -110,11 +113,16 @@ pub(crate) fn prepare(config: &BuildConfig, temp: &Path) -> Result<()> {
         let Some(prepare) = component.prepare else {
             continue;
         };
+        cancel::abort_if_requested()?;
         let dir = component.temp(temp);
         fs::create_dir_all(&dir).with_context(|| {
             format!("cannot create component temp directory: {}", dir.display())
         })?;
-        prepare(config, &dir)?;
+        output::prepare_start(component.name);
+        let started = Instant::now();
+        let result = prepare(config, &dir);
+        output::prepare_finish(component.name, started.elapsed());
+        result?;
     }
     Ok(())
 }
