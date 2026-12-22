@@ -16,6 +16,7 @@ use crate::install::InstallSourceKind;
 use crate::pipeline::{self, BuildContext};
 use crate::validation::Validation;
 use crate::windows::config::InstallScope;
+use crate::windows::environment::{self as windows_environment, EnvironmentScope};
 use crate::windows::feature::{self as windows_feature, WindowsFeature};
 use crate::windows::install::{self as windows_install, InstallFileCondition, InstallRoot};
 use crate::windows::registry::{
@@ -244,8 +245,16 @@ fn build_wix(context: &BuildContext) -> Result<PathBuf> {
     let files = windows_install::collect_entries(context, &binary_destination)?;
     let registry = crate::windows::registry::collect(context, "wix")?;
     let features = windows_install::effective_features(&config.breadbox, &config.formats)?;
+    let environment = windows_install::collect_environment(&config.breadbox)?;
 
-    let wxs = package_wxs(context, &exe_name, &files, &registry, &features)?;
+    let wxs = package_wxs(
+        context,
+        &exe_name,
+        &files,
+        &registry,
+        &environment,
+        &features,
+    )?;
     let wxs_path = wix_dir.join("setup.wxs");
     fs::write(&wxs_path, wxs).with_context(|| format!("cannot write {}", wxs_path.display()))?;
 
@@ -295,6 +304,7 @@ fn package_wxs(
     exe_name: &str,
     files: &[windows_install::ResolvedInstallFile],
     registry: &[RegistryValue],
+    environment: &[windows_environment::ResolvedEnvironmentEntry],
     features: &BTreeMap<String, WindowsFeature>,
 ) -> Result<String> {
     let config = context.config;
@@ -434,6 +444,18 @@ fn package_wxs(
     // Registry
     xml.push_str(&registry_components_xml(config.arch, registry, features)?);
 
+    // Environment
+    let environment_groups = environment_components_xml(
+        config.arch,
+        app_id,
+        environment,
+        features,
+        config.breadbox.windows.install_scope(),
+    );
+    for group in environment_groups.values() {
+        xml.push_str(group);
+    }
+
     // Shortcuts
     let start_menu_shortcut = config.breadbox.windows.allow_start_menu_shortcut();
     let desktop_shortcut = config.breadbox.windows.allow_desktop_shortcut();
@@ -464,6 +486,12 @@ fn package_wxs(
     }
     if cleanup.get(&None).is_some_and(|group| !group.is_empty()) {
         xml.push_str("      <ComponentGroupRef Id=\"RemoveUserFolders\" />\n");
+    }
+    if environment_groups
+        .get(&None)
+        .is_some_and(|group| !group.is_empty())
+    {
+        xml.push_str("      <ComponentGroupRef Id=\"EnvironmentEntries\" />\n");
     }
     for (feature_id, feature) in features {
         let has_files = files.iter().any(|file| {
@@ -503,6 +531,15 @@ fn package_wxs(
             xml.push_str(&format!(
                 "        <ComponentGroupRef Id=\"{}\" />\n",
                 feature_cleanup_group_id(feature_id)
+            ));
+        }
+        if environment_groups
+            .get(&Some(feature_id.clone()))
+            .is_some_and(|group| !group.is_empty())
+        {
+            xml.push_str(&format!(
+                "        <ComponentGroupRef Id=\"{}\" />\n",
+                feature_environment_group_id(feature_id)
             ));
         }
         xml.push_str("      </Feature>\n");
@@ -862,7 +899,7 @@ fn file_components_xml(
                     let key = component_resource_key(root, &dest);
                     let comp_id = stable_component_id("Cmp", &key);
                     let file_id = stable_component_id("Fil", &key);
-                    let guid = component_guid(app_id, root, &key);
+                    let guid = component_guid(app_id, root, &key, scope);
                     out.push_str(&format!(
                         "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"{}\" Bitness=\"{}\"{condition}>\n",
                         comp_id,
@@ -870,13 +907,13 @@ fn file_components_xml(
                         guid,
                         bitness_attr(arch)
                     ));
-                    out.push_str(&user_profile_keypath(root, app_id, &key));
+                    out.push_str(&user_profile_keypath(root, app_id, &key, scope));
                     out.push_str(&format!(
                         "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\"{} />\n",
                         file_id,
                         xml_attr(&file.source.display().to_string()),
                         xml_attr(file_name),
-                        file_keypath_attr(root)
+                        file_keypath_attr(root, scope)
                     ));
                     out.push_str("      </Component>\n");
                 }
@@ -901,18 +938,18 @@ fn file_components_xml(
                         let key = component_resource_key(root, &final_dest);
                         let comp_id = stable_component_id("Cmp", &key);
                         let file_id = stable_component_id("Fil", &key);
-                        let guid = component_guid(app_id, root, &key);
+                        let guid = component_guid(app_id, root, &key, scope);
                         out.push_str(&format!(
                             "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"{}\" Bitness=\"{}\"{condition}>\n",
                             comp_id, dir_ref, guid, bitness_attr(arch)
                         ));
-                        out.push_str(&user_profile_keypath(root, app_id, &key));
+                        out.push_str(&user_profile_keypath(root, app_id, &key, scope));
                         out.push_str(&format!(
                             "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\"{} />\n",
                             file_id,
                             xml_attr(&src.display().to_string()),
                             xml_attr(file_name),
-                            file_keypath_attr(root)
+                            file_keypath_attr(root, scope)
                         ));
                         out.push_str("      </Component>\n");
                     }
@@ -933,8 +970,12 @@ fn stable_component_id(prefix: &str, key: &str) -> String {
     format!("{prefix}_{:016x}", stable_hash(key))
 }
 
-fn user_profile_keypath(root: InstallRoot, app_id: &str, key: &str) -> String {
-    if !root.is_user_scope() {
+fn is_user_profile_component(root: InstallRoot, scope: InstallScope) -> bool {
+    root.is_user_scope() || scope == InstallScope::User
+}
+
+fn user_profile_keypath(root: InstallRoot, app_id: &str, key: &str, scope: InstallScope) -> String {
+    if !is_user_profile_component(root, scope) {
         return String::new();
     }
     let name = stable_component_id("Value", key);
@@ -943,16 +984,16 @@ fn user_profile_keypath(root: InstallRoot, app_id: &str, key: &str) -> String {
     )
 }
 
-fn file_keypath_attr(root: InstallRoot) -> &'static str {
-    if root.is_user_scope() {
+fn file_keypath_attr(root: InstallRoot, scope: InstallScope) -> &'static str {
+    if is_user_profile_component(root, scope) {
         ""
     } else {
         " KeyPath=\"yes\""
     }
 }
 
-fn component_guid(app_id: &str, root: InstallRoot, key: &str) -> String {
-    if root.is_user_scope() {
+fn component_guid(app_id: &str, root: InstallRoot, key: &str, scope: InstallScope) -> String {
+    if is_user_profile_component(root, scope) {
         stable_guid(app_id, key)
     } else {
         "*".to_string()
@@ -997,12 +1038,15 @@ fn user_profile_cleanup_xml(
 ) -> Result<BTreeMap<Option<String>, String>> {
     let mut dirs: BTreeSet<(Option<String>, InstallRoot, PathBuf)> = BTreeSet::new();
     for entry in files {
-        if !entry.root.is_user_scope() {
+        if !is_user_profile_component(entry.root, scope) {
             continue;
         }
         let feature = canonical_feature(entry.feature.as_deref(), features).map(str::to_owned);
         let dest =
             windows_install::normalize_destination(&entry.common.destination, &entry.common.id)?;
+        if scope == InstallScope::User && entry.root == InstallRoot::App {
+            dirs.insert((feature.clone(), entry.root, PathBuf::new()));
+        }
         let mut cur = PathBuf::new();
         if let Some(parent) = dest.parent() {
             for comp in parent.components() {
@@ -1037,7 +1081,7 @@ fn user_profile_cleanup_xml(
                 component_resource_key(root, &path)
             );
             let comp_id = stable_component_id("RmfCmp", &key);
-            let guid = component_guid(app_id, root, &key);
+            let guid = component_guid(app_id, root, &key, scope);
             let rmf_id = stable_component_id("Rmf", &key);
             xml.push_str(&format!(
                 "      <Component Id=\"{comp_id}\" Directory=\"{}\" Guid=\"{}\" Bitness=\"{}\"{condition}>\n",
@@ -1045,7 +1089,7 @@ fn user_profile_cleanup_xml(
                 guid,
                 bitness_attr(arch)
             ));
-            xml.push_str(&user_profile_keypath(root, app_id, &key));
+            xml.push_str(&user_profile_keypath(root, app_id, &key, scope));
             xml.push_str(&format!(
                 "        <RemoveFolder Id=\"{rmf_id}\" On=\"uninstall\" />\n"
             ));
@@ -1078,6 +1122,90 @@ fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     }
     Ok(())
 }
+fn environment_components_xml(
+    arch: Arch,
+    app_id: &str,
+    entries: &[windows_environment::ResolvedEnvironmentEntry],
+    features: &BTreeMap<String, WindowsFeature>,
+    scope: InstallScope,
+) -> BTreeMap<Option<String>, String> {
+    let mut by_feature: BTreeMap<
+        Option<String>,
+        Vec<&windows_environment::ResolvedEnvironmentEntry>,
+    > = BTreeMap::new();
+    for entry in entries {
+        let feature = canonical_feature(entry.feature.as_deref(), features).map(str::to_owned);
+        by_feature.entry(feature).or_default().push(entry);
+    }
+
+    let mut out = BTreeMap::new();
+    for (feature, items) in by_feature {
+        let group_id = match &feature {
+            Some(feature_id) => feature_environment_group_id(feature_id),
+            None => "EnvironmentEntries".to_string(),
+        };
+        let mut xml = format!("    <ComponentGroup Id=\"{}\">\n", group_id);
+        for entry in items {
+            let key = format!(
+                "env:{}:{}:{}:{}:{}",
+                entry.id,
+                entry.scope.as_str(),
+                feature.as_deref().unwrap_or("__main__"),
+                entry.name.to_uppercase(),
+                entry.value
+            );
+            let comp_id = stable_component_id("EnvCmp", &key);
+            let env_id = stable_component_id("Env", &key);
+            let value_id = stable_component_id("EnvVal", &key);
+            let guid = match entry.scope {
+                EnvironmentScope::User => stable_guid(app_id, &key),
+                EnvironmentScope::Machine => "*".to_string(),
+            };
+            let (keypath_root, keypath_key, system) = match entry.scope {
+                EnvironmentScope::User => (
+                    "HKCU",
+                    format!("Software\\Breadbox\\UserInstall\\{app_id}"),
+                    "no",
+                ),
+                EnvironmentScope::Machine => (
+                    if scope == InstallScope::Choose {
+                        "HKMU"
+                    } else {
+                        "HKLM"
+                    },
+                    format!("Software\\Breadbox\\MachineInstall\\{app_id}"),
+                    "yes",
+                ),
+            };
+            let condition = component_condition(entry.condition, scope)
+                .map(|condition| format!(" Condition=\"{condition}\""))
+                .unwrap_or_default();
+            let part = if entry.is_path() {
+                entry.part.as_str()
+            } else {
+                "all"
+            };
+            xml.push_str(&format!(
+                "      <Component Id=\"{comp_id}\" Directory=\"APPLICATIONFOLDER\" Guid=\"{guid}\" Bitness=\"{}\"{condition}>\n",
+                bitness_attr(arch)
+            ));
+            xml.push_str(&format!(
+                "        <RegistryValue Root=\"{keypath_root}\" Key=\"{}\" Name=\"{value_id}\" Value=\"1\" Type=\"integer\" KeyPath=\"yes\" />\n",
+                xml_attr(&keypath_key)
+            ));
+            xml.push_str(&format!(
+                "        <Environment Id=\"{env_id}\" Name=\"{}\" Value=\"{}\" Part=\"{part}\" Action=\"set\" Permanent=\"no\" System=\"{system}\" />\n",
+                xml_attr(&entry.name),
+                xml_attr(&windows_environment::wix_value(&entry.value))
+            ));
+            xml.push_str("      </Component>\n");
+        }
+        xml.push_str("    </ComponentGroup>\n\n");
+        out.insert(feature, xml);
+    }
+    out
+}
+
 fn registry_components_xml(
     arch: Arch,
     registry: &[RegistryValue],
@@ -1371,6 +1499,10 @@ fn feature_registry_group_id(feature_id: &str) -> String {
 
 fn feature_cleanup_group_id(feature_id: &str) -> String {
     feature_prefixed_id("Cleanup", feature_id)
+}
+
+fn feature_environment_group_id(feature_id: &str) -> String {
+    feature_prefixed_id("Env", feature_id)
 }
 
 fn feature_prefixed_id(prefix: &str, feature_id: &str) -> String {
@@ -1668,5 +1800,99 @@ mod tests {
             feature_cleanup_group_id("powershell_completion")
         )));
         assert!(optional.contains("Condition=\"NOT ALLUSERS = &quot;1&quot;\""));
+    }
+
+    #[test]
+    fn environment_components_follow_scope_and_feature() {
+        let app_id = "00000000-0000-0000-0000-000000000000";
+        let feature = WindowsFeature::new("Add to PATH", None, false);
+        let features = BTreeMap::from([("add_to_path".to_string(), feature)]);
+        let entries = [
+            windows_environment::ResolvedEnvironmentEntry {
+                id: "path".to_string(),
+                name: "PATH".to_string(),
+                value: "{app}\\bin".to_string(),
+                scope: EnvironmentScope::User,
+                feature: Some("add_to_path".to_string()),
+                condition: InstallFileCondition::User,
+                part: windows_environment::EnvironmentPart::First,
+            },
+            windows_environment::ResolvedEnvironmentEntry {
+                id: "path".to_string(),
+                name: "PATH".to_string(),
+                value: "{app}\\bin".to_string(),
+                scope: EnvironmentScope::Machine,
+                feature: Some("add_to_path".to_string()),
+                condition: InstallFileCondition::Admin,
+                part: windows_environment::EnvironmentPart::First,
+            },
+            windows_environment::ResolvedEnvironmentEntry {
+                id: "home".to_string(),
+                name: "APP_HOME".to_string(),
+                value: "{app}".to_string(),
+                scope: EnvironmentScope::User,
+                feature: Some("add_to_path".to_string()),
+                condition: InstallFileCondition::User,
+                part: windows_environment::EnvironmentPart::Last,
+            },
+        ];
+
+        let choose = environment_components_xml(
+            Arch::X86_64,
+            app_id,
+            &entries,
+            &features,
+            InstallScope::Choose,
+        );
+        let group = choose.get(&Some("add_to_path".to_string())).unwrap();
+        assert!(group.contains(&format!(
+            "<ComponentGroup Id=\"{}\">",
+            feature_environment_group_id("add_to_path")
+        )));
+        assert!(group.contains("RegistryValue Root=\"HKCU\""));
+        assert!(group.contains("RegistryValue Root=\"HKMU\""));
+        assert!(group.contains("Name=\"PATH\" Value=\"[APPLICATIONFOLDER]\\bin\" Part=\"first\""));
+        assert!(group.contains("Name=\"APP_HOME\" Value=\"[APPLICATIONFOLDER]\" Part=\"all\""));
+        assert!(group.contains("System=\"no\""));
+        assert!(group.contains("System=\"yes\""));
+        assert_eq!(group.matches("Action=\"set\" Permanent=\"no\"").count(), 3);
+        assert!(group.contains("Condition=\"NOT ALLUSERS = &quot;1&quot;\""));
+        assert!(group.contains("Condition=\"ALLUSERS = &quot;1&quot;\""));
+        assert!(feature_environment_group_id("add_to_path").len() <= 38);
+
+        let machine = environment_components_xml(
+            Arch::X86_64,
+            app_id,
+            &entries[1..],
+            &features,
+            InstallScope::Machine,
+        );
+        assert!(
+            machine
+                .get(&Some("add_to_path".to_string()))
+                .unwrap()
+                .contains("RegistryValue Root=\"HKLM\"")
+        );
+    }
+
+    #[test]
+    fn fixed_user_scope_cleans_app_folder() {
+        let files = [entry(
+            InstallRoot::App,
+            InstallFileCondition::Any,
+            "bin/app.exe",
+        )];
+        let cleanup = user_profile_cleanup_xml(
+            Arch::X86_64,
+            "00000000-0000-0000-0000-000000000000",
+            &files,
+            &BTreeMap::new(),
+            InstallScope::User,
+        )
+        .unwrap();
+        let main = cleanup.get(&None).unwrap();
+        assert!(main.contains("Directory=\"APPLICATIONFOLDER\""));
+        assert!(main.contains("RegistryValue Root=\"HKCU\""));
+        assert!(!main.contains("Guid=\"*\""));
     }
 }

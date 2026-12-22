@@ -12,6 +12,7 @@ use crate::install::{
 use crate::validation::Validation;
 
 use super::config::InstallScope;
+use super::environment::{self, EnvironmentEntry};
 use super::feature::{
     self as windows_feature, WindowsFeature, ensure_feature_defined, merge_features,
     validate_features,
@@ -288,6 +289,8 @@ pub struct InstallFiles {
     #[serde(default)]
     registry: BTreeMap<String, RegistryValue>,
     #[serde(default)]
+    environment: BTreeMap<String, EnvironmentEntry>,
+    #[serde(default)]
     features: BTreeMap<String, WindowsFeature>,
 }
 
@@ -323,6 +326,9 @@ impl InstallFiles {
         for (id, value) in &self.registry {
             validation.check(registry::validate_value(id, value));
         }
+        for (id, entry) in &self.environment {
+            validation.check(environment::validate_entry(id, entry));
+        }
         validation.finish()
     }
 
@@ -331,6 +337,7 @@ impl InstallFiles {
         features: &BTreeMap<String, WindowsFeature>,
     ) -> Result<()> {
         let mut validation = Validation::new();
+        validation.check(environment::validate_feature_refs(self, features));
         for (id, file) in &self.files {
             if let Some(feature) = file
                 .feature
@@ -363,6 +370,10 @@ impl InstallFiles {
 
     pub(crate) fn registry(&self) -> &BTreeMap<String, RegistryValue> {
         &self.registry
+    }
+
+    pub(crate) fn environment(&self) -> &BTreeMap<String, environment::EnvironmentEntry> {
+        &self.environment
     }
 }
 
@@ -425,6 +436,13 @@ pub(crate) fn validate_feature_refs(
         Some(files) => files.validate_feature_refs(&features),
         None => Ok(()),
     }
+}
+
+pub(crate) fn collect_environment(
+    config: &crate::config::BreadboxConfig,
+) -> Result<Vec<environment::ResolvedEnvironmentEntry>> {
+    let features = effective_features(config, &[])?;
+    environment::resolve(config, &features)
 }
 
 pub(crate) fn normalize_entries(entries: &mut Vec<ResolvedInstallFile>) -> Result<()> {

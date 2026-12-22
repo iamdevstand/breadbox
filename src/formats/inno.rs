@@ -14,6 +14,8 @@ use crate::install::InstallSourceKind;
 use crate::pipeline::{self, BuildContext};
 use crate::project::resolve_path;
 use crate::validation::Validation;
+use crate::windows::config::InstallScope;
+use crate::windows::environment::{self as windows_environment, EnvironmentScope};
 use crate::windows::install::{self as windows_install, InstallFileCondition, InstallRoot};
 use crate::windows::registry::{
     InstallBase, RegistryFlag, RegistryRoot, RegistryValue, RegistryValueData, RegistryValueKind,
@@ -206,6 +208,7 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         .license_file_path(&config.project_root)?;
     let version_info = version_info_version(&config.manifest.version);
     let scope = config.breadbox.windows.install_scope();
+    let environment = windows_install::collect_environment(&config.breadbox)?;
     let (default_dir_root, privileges_required, privileges_override) = inno_install_scope(scope);
 
     let mut lines = vec![
@@ -247,7 +250,7 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         "CloseApplications=no".to_string(),
         "DisableProgramGroupPage=yes".to_string(),
     ]);
-    if config.breadbox.formats.inno.changes_environment {
+    if config.breadbox.formats.inno.changes_environment || !environment.is_empty() {
         lines.push("ChangesEnvironment=yes".to_string());
     }
 
@@ -384,8 +387,14 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
 
     let marker_subkey =
         crate::windows::registry::install_marker_subkey(app_name, config.breadbox.publisher());
+    let mut code = String::from("[Code]\n\n");
+    if !environment.is_empty() {
+        code.push_str(&environment_code(app_id, scope, &environment));
+        code.push('\n');
+    }
+    code.push_str(&running_app_code(app_name, &exe_name, &marker_subkey));
     lines.push(String::new());
-    lines.push(running_app_code(app_name, &exe_name, &marker_subkey));
+    lines.push(code.trim_end().to_string());
 
     Ok(format!("{}\n", lines.join("\n")))
 }
@@ -633,9 +642,7 @@ fn version_info_version(version: &str) -> String {
 }
 
 fn running_app_code(app_name: &str, exe_name: &str, marker_subkey: &str) -> String {
-    r#"[Code]
-
-function DifferentFormatInstalledAt(RootKey: Integer; const SubKey: string; out Existing: string): Boolean;
+    r#"function DifferentFormatInstalledAt(RootKey: Integer; const SubKey: string; out Existing: string): Boolean;
 var
   Value: string;
 begin
@@ -798,6 +805,326 @@ end;"#
         .to_string()
 }
 
+fn environment_code(
+    app_id: &str,
+    scope: InstallScope,
+    entries: &[windows_environment::ResolvedEnvironmentEntry],
+) -> String {
+    let state_key = format!(r"Software\Breadbox\UserInstall\{app_id}");
+    let mut code = String::from("const\n");
+    code.push_str(&format!(
+        "  EnvInstallStateKey = '{}';\n",
+        escape_pascal(&state_key)
+    ));
+    code.push_str(&format!(
+        "  EnvMachineInstallStateKey = '{}';\n",
+        escape_pascal(&format!(r"Software\Breadbox\MachineInstall\{app_id}"))
+    ));
+    code.push_str("  EnvKeyUser = 'Environment';\n");
+    code.push_str(
+        "  EnvKeySystem = 'SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment';\n",
+    );
+    for (index, entry) in entries.iter().enumerate() {
+        let scope_value = match entry.scope {
+            EnvironmentScope::User => "user",
+            EnvironmentScope::Machine => "system",
+        };
+        let is_path = if entry.is_path() { "True" } else { "False" };
+        let part = if entry.is_path() {
+            entry.part.as_str()
+        } else {
+            ""
+        };
+        code.push_str(&format!(
+            "  EnvName{index} = '{}';\n",
+            escape_pascal(&entry.name)
+        ));
+        code.push_str(&format!(
+            "  EnvValue{index} = '{}';\n",
+            escape_pascal(&entry.value)
+        ));
+        code.push_str(&format!("  EnvScope{index} = '{scope_value}';\n"));
+        code.push_str(&format!("  EnvIsPath{index} = {is_path};\n"));
+        code.push_str(&format!("  EnvPart{index} = '{part}';\n"));
+        code.push_str(&format!("  EnvFlag{index} = 'EnvSet{index}';\n"));
+        if entry.is_path() {
+            code.push_str(&format!("  EnvApplied{index} = 'EnvApplied{index}';\n"));
+        }
+    }
+    code.push_str(
+        r#"
+function EnvKeyRoot(const Scope: string): Integer;
+begin
+  if Scope = 'system' then
+    Result := HKEY_LOCAL_MACHINE
+  else
+    Result := HKEY_CURRENT_USER;
+end;
+
+function EnvKeySubkey(const Scope: string): string;
+begin
+  if Scope = 'system' then
+    Result := EnvKeySystem
+  else
+    Result := EnvKeyUser;
+end;
+
+function EnvPathContains(ExistingPath, DirToFind: string): Boolean;
+begin
+  Result := Pos(';' + Uppercase(DirToFind) + ';',
+                ';' + Uppercase(ExistingPath) + ';') > 0;
+end;
+
+function EnvAddToPath(ExistingPath, DirToAdd, Part: string): string;
+begin
+  Result := ExistingPath;
+  if EnvPathContains(Result, DirToAdd) then
+    Exit;
+
+  if Part = 'first' then
+  begin
+    if (Result <> '') and (Copy(Result, 1, 1) <> ';') then
+      Result := ';' + Result;
+    Result := DirToAdd + Result;
+  end
+  else
+  begin
+    if (Result <> '') and (Copy(Result, Length(Result), 1) <> ';') then
+      Result := Result + ';';
+    Result := Result + DirToAdd;
+  end;
+end;
+
+function EnvRemoveFromPath(ExistingPath, DirToRemove: string): string;
+var
+  P: Integer;
+begin
+  Result := ExistingPath;
+  P := Pos(';' + Uppercase(DirToRemove) + ';',
+           ';' + Uppercase(Result) + ';');
+  if P > 0 then
+  begin
+    if P = 1 then
+      Delete(Result, 1, Length(DirToRemove) + 1)
+    else
+      Delete(Result, P - 1, Length(DirToRemove) + 1);
+    while Pos(';;', Result) > 0 do
+      StringChangeEx(Result, ';;', ';', True);
+    if (Length(Result) > 0) and (Copy(Result, 1, 1) = ';') then
+      Delete(Result, 1, 1);
+    if (Length(Result) > 0) and (Copy(Result, Length(Result), 1) = ';') then
+      Delete(Result, Length(Result), 1);
+  end;
+end;
+
+procedure EnvApply(const Name, Value, Scope: string; IsPath: Boolean; const Part: string);
+var
+  RootKey: Integer;
+  SubKey, Current, Updated: string;
+begin
+  RootKey := EnvKeyRoot(Scope);
+  SubKey := EnvKeySubkey(Scope);
+  if not RegQueryStringValue(RootKey, SubKey, Name, Current) then
+    Current := '';
+
+  if IsPath then
+  begin
+    Updated := EnvAddToPath(Current, Value, Part);
+    if Updated <> Current then
+      RegWriteExpandStringValue(RootKey, SubKey, Name, Updated);
+  end
+  else
+    RegWriteExpandStringValue(RootKey, SubKey, Name, Value);
+end;
+
+procedure EnvRemove(const Name, Value, Scope: string; IsPath: Boolean);
+var
+  RootKey: Integer;
+  SubKey, Current, Updated: string;
+begin
+  RootKey := EnvKeyRoot(Scope);
+  SubKey := EnvKeySubkey(Scope);
+  if IsPath then
+  begin
+    if RegQueryStringValue(RootKey, SubKey, Name, Current) then
+    begin
+      Updated := EnvRemoveFromPath(Current, Value);
+      if Updated <> Current then
+        RegWriteExpandStringValue(RootKey, SubKey, Name, Updated);
+    end;
+  end
+  else
+    RegDeleteValue(RootKey, SubKey, Name);
+end;
+
+procedure EnvStrip(const Name, Value, Scope: string; IsPath: Boolean);
+var
+  RootKey: Integer;
+  SubKey, Current, Updated: string;
+begin
+  if (not IsPath) or (Value = '') then
+    Exit;
+  RootKey := EnvKeyRoot(Scope);
+  SubKey := EnvKeySubkey(Scope);
+  if not RegQueryStringValue(RootKey, SubKey, Name, Current) then
+    Exit;
+  Updated := EnvRemoveFromPath(Current, Value);
+  if Updated <> Current then
+    RegWriteExpandStringValue(RootKey, SubKey, Name, Updated);
+end;
+
+procedure EnvStateKey(const Scope: string; var RootKey: Integer; var Key: string);
+begin
+  if Scope = 'system' then
+  begin
+    RootKey := HKEY_LOCAL_MACHINE;
+    Key := EnvMachineInstallStateKey;
+  end
+  else
+  begin
+    RootKey := HKEY_CURRENT_USER;
+    Key := EnvInstallStateKey;
+  end;
+end;
+
+procedure EnvSetFlag(const Scope, ValueName: string; Value: Boolean);
+var
+  RootKey: Integer;
+  Key: string;
+  Number: Cardinal;
+begin
+  EnvStateKey(Scope, RootKey, Key);
+  if Value then
+    Number := 1
+  else
+    Number := 0;
+  RegWriteDWordValue(RootKey, Key, ValueName, Number);
+end;
+
+function EnvGetFlag(const Scope, ValueName: string): Boolean;
+var
+  RootKey: Integer;
+  Key: string;
+  Number: Cardinal;
+begin
+  EnvStateKey(Scope, RootKey, Key);
+  Result := RegQueryDWordValue(RootKey, Key, ValueName, Number) and (Number = 1);
+end;
+
+procedure EnvSetState(const Scope, ValueName, Value: string);
+var
+  RootKey: Integer;
+  Key: string;
+begin
+  EnvStateKey(Scope, RootKey, Key);
+  RegWriteStringValue(RootKey, Key, ValueName, Value);
+end;
+
+function EnvGetState(const Scope, ValueName: string): string;
+var
+  RootKey: Integer;
+  Key: string;
+begin
+  EnvStateKey(Scope, RootKey, Key);
+  if not RegQueryStringValue(RootKey, Key, ValueName, Result) then
+    Result := '';
+end;
+
+function EnvAppliedValue(const Scope, ValueName, Fallback: string): string;
+begin
+  Result := EnvGetState(Scope, ValueName);
+  if Result = '' then
+    Result := Fallback;
+end;
+"#,
+    );
+    let env_remove_call = |index: usize, entry: &windows_environment::ResolvedEnvironmentEntry| {
+        if entry.is_path() {
+            format!(
+                "EnvRemove(EnvName{index}, EnvAppliedValue(EnvScope{index}, EnvApplied{index}, ExpandConstant(EnvValue{index})), EnvScope{index}, EnvIsPath{index});"
+            )
+        } else {
+            format!("EnvRemove(EnvName{index}, '', EnvScope{index}, EnvIsPath{index});")
+        }
+    };
+    code.push_str("\nprocedure CurStepChanged(CurStep: TSetupStep);\n");
+    code.push_str("begin\n");
+    code.push_str("  if CurStep = ssPostInstall then\n  begin\n");
+    for (index, entry) in entries.iter().enumerate() {
+        let mut selected = match &entry.feature {
+            Some(feature) => format!("WizardIsComponentSelected('{}')", escape_pascal(feature)),
+            None => "True".to_string(),
+        };
+        if scope == InstallScope::Choose {
+            match entry.condition {
+                InstallFileCondition::User => {
+                    selected.push_str(" and (not IsAdminInstallMode)");
+                }
+                InstallFileCondition::Admin => {
+                    selected.push_str(" and IsAdminInstallMode");
+                }
+                InstallFileCondition::Any => {}
+            }
+        }
+        code.push_str(&format!("    if {selected} then\n    begin\n"));
+        if entry.is_path() {
+            code.push_str(&format!(
+                "      if EnvGetFlag(EnvScope{index}, EnvFlag{index}) then\n"
+            ));
+            code.push_str(&format!(
+                "        EnvStrip(EnvName{index}, EnvGetState(EnvScope{index}, EnvApplied{index}), EnvScope{index}, EnvIsPath{index});\n"
+            ));
+        }
+        code.push_str(&format!(
+            "      EnvApply(EnvName{index}, ExpandConstant(EnvValue{index}), EnvScope{index}, EnvIsPath{index}, EnvPart{index});\n"
+        ));
+        code.push_str(&format!(
+            "      EnvSetFlag(EnvScope{index}, EnvFlag{index}, True);\n"
+        ));
+        if entry.is_path() {
+            code.push_str(&format!(
+                "      EnvSetState(EnvScope{index}, EnvApplied{index}, ExpandConstant(EnvValue{index}));\n"
+            ));
+        }
+        code.push_str("    end\n");
+        code.push_str(&format!(
+            "    else if EnvGetFlag(EnvScope{index}, EnvFlag{index}) then\n    begin\n"
+        ));
+        code.push_str(&format!("      {}\n", env_remove_call(index, entry)));
+        code.push_str(&format!(
+            "      EnvSetFlag(EnvScope{index}, EnvFlag{index}, False);\n"
+        ));
+        if entry.is_path() {
+            code.push_str(&format!(
+                "      EnvSetState(EnvScope{index}, EnvApplied{index}, '');\n"
+            ));
+        }
+        code.push_str("    end;\n");
+    }
+    code.push_str("  end;\nend;\n");
+
+    code.push_str("\nprocedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);\n");
+    code.push_str("begin\n");
+    code.push_str("  if CurUninstallStep = usUninstall then\n  begin\n");
+    for (index, entry) in entries.iter().enumerate() {
+        code.push_str(&format!(
+            "    if EnvGetFlag(EnvScope{index}, EnvFlag{index}) then\n    begin\n"
+        ));
+        code.push_str(&format!("      {}\n", env_remove_call(index, entry)));
+        code.push_str(&format!(
+            "      EnvSetFlag(EnvScope{index}, EnvFlag{index}, False);\n"
+        ));
+        if entry.is_path() {
+            code.push_str(&format!(
+                "      EnvSetState(EnvScope{index}, EnvApplied{index}, '');\n"
+            ));
+        }
+        code.push_str("    end;\n");
+    }
+    code.push_str("  end;\nend;");
+    code
+}
+
 fn escape_pascal(value: &str) -> String {
     value.replace('\'', "''")
 }
@@ -896,5 +1223,91 @@ mod tests {
             root_dir(InstallRoot::UserProfile, Path::new(".config")),
             "{userprofile}\\.config"
         );
+    }
+
+    #[test]
+    fn environment_code_follows_feature_scope_and_kind() {
+        let entries = [
+            windows_environment::ResolvedEnvironmentEntry {
+                id: "path".to_string(),
+                name: "PATH".to_string(),
+                value: "{app}\\bin".to_string(),
+                scope: EnvironmentScope::User,
+                feature: Some("add_to_path".to_string()),
+                condition: InstallFileCondition::User,
+                part: windows_environment::EnvironmentPart::Last,
+            },
+            windows_environment::ResolvedEnvironmentEntry {
+                id: "path".to_string(),
+                name: "PATH".to_string(),
+                value: "{app}\\bin".to_string(),
+                scope: EnvironmentScope::Machine,
+                feature: Some("add_to_path".to_string()),
+                condition: InstallFileCondition::Admin,
+                part: windows_environment::EnvironmentPart::Last,
+            },
+            windows_environment::ResolvedEnvironmentEntry {
+                id: "home".to_string(),
+                name: "APP_HOME".to_string(),
+                value: "{app}".to_string(),
+                scope: EnvironmentScope::User,
+                feature: None,
+                condition: InstallFileCondition::User,
+                part: windows_environment::EnvironmentPart::Last,
+            },
+        ];
+        let code = environment_code(
+            "00000000-0000-0000-0000-000000000000",
+            InstallScope::Choose,
+            &entries,
+        );
+        assert!(code.contains(
+            "EnvInstallStateKey = 'Software\\Breadbox\\UserInstall\\00000000-0000-0000-0000-000000000000';"
+        ));
+        assert!(code.contains(
+            "EnvMachineInstallStateKey = 'Software\\Breadbox\\MachineInstall\\00000000-0000-0000-0000-000000000000';"
+        ));
+        assert!(code.contains("if Scope = 'system' then"));
+        assert!(code.contains("EnvGetFlag(EnvScope1, EnvFlag1)"));
+        assert!(code.contains("EnvName0 = 'PATH';"));
+        assert!(code.contains("EnvValue0 = '{app}\\bin';"));
+        assert!(code.contains("EnvScope0 = 'user';"));
+        assert!(code.contains("EnvScope1 = 'system';"));
+        assert!(code.contains("EnvIsPath0 = True;"));
+        assert!(code.contains("EnvIsPath2 = False;"));
+        assert!(code.contains(
+            "if WizardIsComponentSelected('add_to_path') and (not IsAdminInstallMode) then"
+        ));
+        assert!(
+            code.contains(
+                "if WizardIsComponentSelected('add_to_path') and IsAdminInstallMode then"
+            )
+        );
+        assert!(code.contains("if True and (not IsAdminInstallMode) then"));
+        assert!(code.contains("if P = 1 then"));
+        assert!(code.contains("RegDeleteValue(RootKey, SubKey, Name);"));
+        assert!(code.contains("EnvApplied0 = 'EnvApplied0';"));
+        assert!(!code.contains("EnvApplied2"));
+        assert!(!code.contains("EnvOldValue"));
+        assert!(!code.contains("EnvHadOld"));
+        assert!(!code.contains("SubKey, Existing: string;"));
+        assert!(code.contains("if EnvGetFlag(EnvScope2, EnvFlag2) then"));
+        assert!(code.contains(
+            "EnvStrip(EnvName0, EnvGetState(EnvScope0, EnvApplied0), EnvScope0, EnvIsPath0);"
+        ));
+        assert!(code.contains("EnvSetState(EnvScope0, EnvApplied0, ExpandConstant(EnvValue0));"));
+        assert!(code.contains(
+            "EnvRemove(EnvName0, EnvAppliedValue(EnvScope0, EnvApplied0, ExpandConstant(EnvValue0)), EnvScope0, EnvIsPath0);"
+        ));
+        assert!(code.contains("EnvRemove(EnvName2, '', EnvScope2, EnvIsPath2);"));
+        assert!(!code.contains("[Code]"));
+
+        let fixed = environment_code(
+            "00000000-0000-0000-0000-000000000000",
+            InstallScope::Machine,
+            &entries[1..2],
+        );
+        assert!(fixed.contains("if WizardIsComponentSelected('add_to_path') then"));
+        assert!(!fixed.contains("IsAdminInstallMode"));
     }
 }
