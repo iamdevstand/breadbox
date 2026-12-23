@@ -245,7 +245,7 @@ fn build_wix(context: &BuildContext) -> Result<PathBuf> {
     let files = windows_install::collect_entries(context, &binary_destination)?;
     let registry = crate::windows::registry::collect(context, "wix")?;
     let features = windows_install::effective_features(&config.breadbox, &config.formats)?;
-    let environment = windows_install::collect_environment(&config.breadbox)?;
+    let environment = windows_install::collect_environment(&config.breadbox, &config.formats)?;
 
     let wxs = package_wxs(
         context,

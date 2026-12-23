@@ -25,6 +25,7 @@ pub(super) const SPEC: Component = Component {
     windows_files: None,
     windows_registry: Some(windows_registry),
     windows_features: None,
+    windows_environment: None,
     desktop_entries: Some(desktop_entries),
 };
 

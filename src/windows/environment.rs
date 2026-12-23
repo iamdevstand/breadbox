@@ -1,16 +1,17 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::config::BreadboxConfig;
+use crate::formats::Format;
 use crate::validation::Validation;
 
 use super::config::InstallScope;
 use super::feature::{self as windows_feature, WindowsFeature};
 use super::install::{InstallFileCondition, InstallFiles};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum EnvironmentScope {
     User,
@@ -26,7 +27,7 @@ impl EnvironmentScope {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum EnvironmentPart {
     First,
@@ -52,6 +53,12 @@ pub(crate) struct EnvironmentEntry {
     pub(crate) feature: Option<String>,
     #[serde(default)]
     pub(crate) part: Option<EnvironmentPart>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ComponentEnvironmentEntry {
+    pub(crate) id: String,
+    pub(crate) entry: EnvironmentEntry,
 }
 
 #[derive(Debug, Clone)]
@@ -110,10 +117,24 @@ pub(crate) fn validate_entry(id: &str, entry: &EnvironmentEntry) -> Result<()> {
 pub(crate) fn resolve(
     config: &BreadboxConfig,
     features: &BTreeMap<String, WindowsFeature>,
+    formats: &[Format],
 ) -> Result<Vec<ResolvedEnvironmentEntry>> {
-    let Some(files) = &config.install.windows else {
+    let component_entries = crate::components::windows_environment(config, formats)?;
+    let config_entries = config
+        .install
+        .windows
+        .as_ref()
+        .map(|files| {
+            files
+                .environment()
+                .iter()
+                .map(|(id, entry)| (id.clone(), entry.clone()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if config_entries.is_empty() && component_entries.is_empty() {
         return Ok(Vec::new());
-    };
+    }
     let install_scope = config.windows.install_scope();
     let variants = match install_scope {
         InstallScope::User => vec![(EnvironmentScope::User, InstallFileCondition::Any)],
@@ -124,7 +145,11 @@ pub(crate) fn resolve(
         ],
     };
     let mut resolved = Vec::new();
-    for (id, entry) in files.environment() {
+    for (id, entry) in config_entries.into_iter().chain(
+        component_entries
+            .into_iter()
+            .map(|item| (item.id, item.entry)),
+    ) {
         let feature = entry
             .feature
             .as_deref()
@@ -148,6 +173,17 @@ pub(crate) fn resolve(
             });
         }
     }
+    let mut seen = BTreeSet::new();
+    resolved.retain(|entry| {
+        let key = (
+            entry.scope,
+            entry.feature.clone(),
+            entry.name.to_ascii_uppercase(),
+            entry.value.clone(),
+            entry.part,
+        );
+        seen.insert(key)
+    });
     Ok(resolved)
 }
 
@@ -167,6 +203,29 @@ pub(crate) fn validate_feature_refs(
                 features,
                 feature,
                 &format!("install.windows.environment.{id}"),
+            ));
+        }
+    }
+    validation.finish()
+}
+
+pub(crate) fn validate_component_feature_refs(
+    entries: &[ComponentEnvironmentEntry],
+    features: &BTreeMap<String, WindowsFeature>,
+) -> Result<()> {
+    let mut validation = Validation::new();
+    for item in entries {
+        if let Some(feature) = item
+            .entry
+            .feature
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            validation.check(windows_feature::ensure_feature_defined(
+                features,
+                feature,
+                &format!("components.{}", item.id),
             ));
         }
     }
@@ -245,7 +304,7 @@ mod tests {
         )
         .unwrap();
         let features = super::super::install::effective_features(&choose, &[]).unwrap();
-        let resolved = resolve(&choose, &features).unwrap();
+        let resolved = resolve(&choose, &features, &[]).unwrap();
         assert_eq!(resolved.len(), 4);
         assert_eq!(resolved[0].name, "MYAPP_HOME");
         assert_eq!(resolved[0].scope, EnvironmentScope::User);
@@ -278,7 +337,7 @@ mod tests {
                 "#
             ))
             .unwrap();
-            let resolved = resolve(&config, &features).unwrap();
+            let resolved = resolve(&config, &features, &[]).unwrap();
             assert_eq!(resolved.len(), 1);
             assert_eq!(resolved[0].scope, expected_scope);
             assert_eq!(resolved[0].condition, InstallFileCondition::Any);
@@ -341,5 +400,49 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn resolve_includes_component_entries_and_deduplicates() {
+        use std::str::FromStr;
+
+        let windows = [Format::from_str("inno").unwrap()];
+        let config: BreadboxConfig = toml::from_str(
+            r#"
+            [windows]
+            install-scope = "choose"
+
+            [components.add-to-path]
+            "#,
+        )
+        .unwrap();
+        let features = super::super::install::effective_features(&config, &windows).unwrap();
+        let resolved = resolve(&config, &features, &windows).unwrap();
+        assert_eq!(resolved.len(), 2);
+        assert_eq!(resolved[0].name, "PATH");
+        assert_eq!(resolved[0].value, "{app}\\bin");
+        assert_eq!(resolved[0].scope, EnvironmentScope::User);
+        assert_eq!(resolved[0].condition, InstallFileCondition::User);
+        assert_eq!(resolved[0].feature.as_deref(), Some("add_to_path"));
+        assert_eq!(resolved[1].scope, EnvironmentScope::Machine);
+        assert_eq!(resolved[1].condition, InstallFileCondition::Admin);
+        assert!(resolved.iter().all(ResolvedEnvironmentEntry::is_path));
+        assert!(resolve(&config, &features, &[]).unwrap().is_empty());
+
+        let duplicate: BreadboxConfig = toml::from_str(
+            r#"
+            [windows]
+            install-scope = "choose"
+
+            [components.add-to-path]
+
+            [install.windows.environment.path]
+            name = "PATH"
+            value = '{app}\bin'
+            feature = "add_to_path"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(resolve(&duplicate, &features, &windows).unwrap().len(), 2);
     }
 }

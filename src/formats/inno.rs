@@ -208,7 +208,7 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         .license_file_path(&config.project_root)?;
     let version_info = version_info_version(&config.manifest.version);
     let scope = config.breadbox.windows.install_scope();
-    let environment = windows_install::collect_environment(&config.breadbox)?;
+    let environment = windows_install::collect_environment(&config.breadbox, &config.formats)?;
     let (default_dir_root, privileges_required, privileges_override) = inno_install_scope(scope);
 
     let mut lines = vec![

@@ -432,17 +432,23 @@ pub(crate) fn validate_feature_refs(
     formats: &[Format],
 ) -> Result<()> {
     let features = effective_features(config, formats)?;
-    match config.install.windows.as_ref() {
-        Some(files) => files.validate_feature_refs(&features),
-        None => Ok(()),
+    let mut validation = Validation::new();
+    if let Some(files) = config.install.windows.as_ref() {
+        validation.check(files.validate_feature_refs(&features));
     }
+    validation.check(environment::validate_component_feature_refs(
+        &crate::components::windows_environment(config, formats)?,
+        &features,
+    ));
+    validation.finish()
 }
 
 pub(crate) fn collect_environment(
     config: &crate::config::BreadboxConfig,
+    formats: &[Format],
 ) -> Result<Vec<environment::ResolvedEnvironmentEntry>> {
-    let features = effective_features(config, &[])?;
-    environment::resolve(config, &features)
+    let features = effective_features(config, formats)?;
+    environment::resolve(config, &features, formats)
 }
 
 pub(crate) fn normalize_entries(entries: &mut Vec<ResolvedInstallFile>) -> Result<()> {

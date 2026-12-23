@@ -1,3 +1,4 @@
+mod add_to_path;
 mod browser_registration;
 mod completions;
 mod license;
@@ -20,6 +21,7 @@ use crate::linux::staging::StagedInstallFile;
 use crate::output;
 use crate::pipeline::BuildContext;
 use crate::validation::Validation;
+use crate::windows::environment::{self, ComponentEnvironmentEntry};
 use crate::windows::feature::{WindowsFeature, merge_features};
 use crate::windows::install::ResolvedInstallFile;
 use crate::windows::registry::{self, RegistryValue};
@@ -29,6 +31,7 @@ static COMPONENTS: &[Component] = &[
     license::SPEC,
     third_party_licenses::SPEC,
     completions::SPEC,
+    add_to_path::SPEC,
 ];
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -38,6 +41,7 @@ pub(crate) struct ComponentsConfig {
     pub(crate) license: license::Config,
     pub(crate) third_party_licenses: Option<third_party_licenses::Config>,
     pub(crate) completions: Option<completions::Config>,
+    pub(crate) add_to_path: Option<add_to_path::Config>,
 }
 
 type ValidateFn = fn(&BreadboxConfig, &Path, &[Format]) -> Result<()>;
@@ -45,18 +49,22 @@ type PrepareFn = fn(&BuildConfig, &Path) -> Result<()>;
 type StageLinuxFn = fn(&BuildContext, &Path, &mut Vec<StagedInstallFile>) -> Result<()>;
 type WindowsFilesFn = fn(&BuildContext, &mut Vec<ResolvedInstallFile>) -> Result<()>;
 type WindowsRegistryFn = fn(&BuildContext, &mut Vec<RegistryValue>) -> Result<()>;
+type WindowsEnvironmentFn =
+    fn(&BreadboxConfig, &[Format]) -> Result<Vec<ComponentEnvironmentEntry>>;
 type DesktopEntriesFn = fn(&BuildContext, &mut DesktopEntries) -> Result<()>;
 type WindowsFeaturesFn = fn(&BreadboxConfig, &[Format]) -> Result<BTreeMap<String, WindowsFeature>>;
 
 #[derive(Clone, Copy)]
 enum FormatSupport {
     AnyPackage,
+    WindowsPackage,
 }
 
 impl FormatSupport {
     fn supports(self, format: Format) -> bool {
         match self {
             Self::AnyPackage => format.is_linux_package() || format.is_windows_package(),
+            Self::WindowsPackage => format.is_windows_package(),
         }
     }
 }
@@ -72,6 +80,7 @@ struct Component {
     windows_files: Option<WindowsFilesFn>,
     windows_registry: Option<WindowsRegistryFn>,
     windows_features: Option<WindowsFeaturesFn>,
+    windows_environment: Option<WindowsEnvironmentFn>,
     desktop_entries: Option<DesktopEntriesFn>,
 }
 
@@ -186,6 +195,22 @@ pub(crate) fn windows_features(
         }
     }
     Ok(features)
+}
+
+pub(crate) fn windows_environment(
+    config: &BreadboxConfig,
+    formats: &[Format],
+) -> Result<Vec<ComponentEnvironmentEntry>> {
+    let mut entries = Vec::new();
+    for component in enabled_components(&config.components, formats) {
+        if let Some(windows_environment) = component.windows_environment {
+            entries.extend(windows_environment(config, formats)?);
+        }
+    }
+    for entry in &entries {
+        environment::validate_entry(&entry.id, &entry.entry)?;
+    }
+    Ok(entries)
 }
 
 pub(crate) fn desktop_entries(context: &BuildContext, entries: &mut DesktopEntries) -> Result<()> {
