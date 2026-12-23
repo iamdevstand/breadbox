@@ -269,13 +269,64 @@ fn render(entries: &DesktopEntries) -> Result<String> {
 
 fn push_group(lines: &mut Vec<String>, name: &str, values: &BTreeMap<String, DesktopValue>) {
     lines.push(format!("[{name}]"));
-    for (key, value) in values {
+    let mut items = values.iter().collect::<Vec<_>>();
+    items.sort_by(|(left, _), (right, _)| desktop_key_cmp(name, left, right));
+    for (key, value) in items {
         let rendered = match value {
             DesktopValue::Scalar(value) => escape_scalar(value),
             DesktopValue::List(values) => escape_list(values),
         };
         lines.push(format!("{key}={rendered}"));
     }
+}
+
+fn desktop_key_cmp(group: &str, left: &str, right: &str) -> std::cmp::Ordering {
+    let left_base = desktop_key_base(left);
+    let right_base = desktop_key_base(right);
+    let left_priority = desktop_key_priority(group, left_base);
+    let right_priority = desktop_key_priority(group, right_base);
+    left_priority
+        .cmp(&right_priority)
+        .then_with(|| left_base.cmp(right_base))
+        .then_with(|| left.cmp(right))
+}
+
+fn desktop_key_base(key: &str) -> &str {
+    key.split_once('[').map_or(key, |(base, _)| base)
+}
+
+fn desktop_key_priority(group: &str, key: &str) -> usize {
+    let order: &[&str] = match group {
+        "Desktop Entry" => &[
+            "Type",
+            "Version",
+            "Name",
+            "GenericName",
+            "Comment",
+            "Icon",
+            "Exec",
+            "TryExec",
+            "Path",
+            "Terminal",
+            "Categories",
+            "MimeType",
+            "Keywords",
+            "Actions",
+            "StartupNotify",
+            "StartupWMClass",
+            "DBusActivatable",
+            "NoDisplay",
+            "Hidden",
+            "OnlyShowIn",
+            "NotShowIn",
+        ],
+        _ if group.starts_with("Desktop Action ") => &["Name", "Exec", "Icon"],
+        _ => &[],
+    };
+    order
+        .iter()
+        .position(|candidate| *candidate == key)
+        .unwrap_or(order.len())
 }
 
 pub(crate) fn validate_key(key: &str) -> Result<()> {
@@ -494,7 +545,20 @@ mod tests {
 
         assert_eq!(
             render(&entries).unwrap(),
-            "[Desktop Entry]\nActions=new-window;\nExec=demo\nName=Demo\nType=Application\n\n[Desktop Action new-window]\nExec=demo --new\nName=New Window\n"
+            "[Desktop Entry]\nType=Application\nName=Demo\nExec=demo\nActions=new-window;\n\n[Desktop Action new-window]\nName=New Window\nExec=demo --new\n"
+        );
+    }
+
+    #[test]
+    fn renders_known_keys_before_unknown_keys() {
+        let mut entries = required_entries();
+        entries.set_scalar("X-Custom", "after").unwrap();
+        entries.set_scalar("Comment", "Hello").unwrap();
+        entries.set_scalar("Name[de]", "Demo DE").unwrap();
+
+        assert_eq!(
+            render(&entries).unwrap(),
+            "[Desktop Entry]\nType=Application\nName=Demo\nName[de]=Demo DE\nComment=Hello\nExec=demo\nX-Custom=after\n"
         );
     }
 
