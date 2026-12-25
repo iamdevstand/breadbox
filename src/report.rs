@@ -32,6 +32,7 @@ impl StepStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepRef<'a> {
     Test,
+    Clippy,
     Binary,
     Format(&'a str),
 }
@@ -111,6 +112,7 @@ pub(crate) struct BuildReport {
     started: Instant,
     setup: Option<StepRow>,
     test: Option<StepRow>,
+    clippy: Option<StepRow>,
     binary: StepRow,
     formats: Vec<StepRow>,
     temp: Option<TempNote>,
@@ -120,11 +122,13 @@ impl BuildReport {
     pub(crate) fn new(
         formats: impl IntoIterator<Item = impl Into<String>>,
         tests_enabled: bool,
+        clippy_enabled: bool,
     ) -> Self {
         Self {
             started: Instant::now(),
             setup: None,
             test: tests_enabled.then(|| StepRow::new("tests")),
+            clippy: clippy_enabled.then(|| StepRow::new("clippy")),
             binary: StepRow::new("binary"),
             formats: formats.into_iter().map(StepRow::new).collect(),
             temp: None,
@@ -185,6 +189,12 @@ impl BuildReport {
             .is_some_and(|row| row.status == StepStatus::Failed)
     }
 
+    pub(crate) fn is_clippy_failed(&self) -> bool {
+        self.clippy
+            .as_ref()
+            .is_some_and(|row| row.status == StepStatus::Failed)
+    }
+
     pub(crate) fn is_binary_failed(&self) -> bool {
         self.binary.status == StepStatus::Failed
     }
@@ -209,6 +219,10 @@ impl BuildReport {
         self.test.as_ref()
     }
 
+    pub(crate) fn clippy(&self) -> Option<&StepRow> {
+        self.clippy.as_ref()
+    }
+
     pub(crate) fn binary(&self) -> &StepRow {
         &self.binary
     }
@@ -228,6 +242,7 @@ impl BuildReport {
     fn row_mut(&mut self, step: StepRef<'_>) -> &mut StepRow {
         match step {
             StepRef::Test => self.test.as_mut().expect("test step not enabled"),
+            StepRef::Clippy => self.clippy.as_mut().expect("clippy step not enabled"),
             StepRef::Binary => &mut self.binary,
             StepRef::Format(name) => self
                 .formats
@@ -241,6 +256,7 @@ impl BuildReport {
         self.setup
             .iter_mut()
             .chain(self.test.iter_mut())
+            .chain(self.clippy.iter_mut())
             .chain(iter::once(&mut self.binary))
             .chain(self.formats.iter_mut())
     }

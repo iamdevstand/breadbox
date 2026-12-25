@@ -116,6 +116,16 @@ pub(crate) fn build_summary(report: &BuildReport, outcome: BuildOutcome, config:
         print_table("Tests", test_columns, &test_rows);
     }
 
+    if let Some(row) = report.clippy() {
+        let clippy_columns = if row.has_detail() {
+            STATUS_DURATION_DETAILS_COLUMNS
+        } else {
+            STATUS_DURATION_COLUMNS
+        };
+        let clippy_rows = [TableRow::new(row, clippy_columns, &config.project_root)];
+        print_table("Clippy", clippy_columns, &clippy_rows);
+    }
+
     let binary_columns = if report.binary().has_detail() {
         STATUS_DURATION_DETAILS_COLUMNS
     } else {
@@ -236,6 +246,7 @@ pub(crate) fn config_summary(config: &BuildConfig, mode: ConfigSummaryMode) {
     field("profile", &config.profile);
     field("locked", if config.locked { "yes" } else { "no" });
     field("tests", config.test_mode);
+    field("clippy", config.clippy_mode);
     field("keep-temp", if config.keep_temp { "yes" } else { "no" });
 }
 
@@ -283,6 +294,7 @@ pub(crate) fn dependency_missing(dependency: &MissingDependency) {
 pub(crate) fn step_start(step: StepRef<'_>) {
     let message = match step {
         StepRef::Test => "running tests".to_string(),
+        StepRef::Clippy => "running clippy".to_string(),
         StepRef::Binary => "building binary".to_string(),
         StepRef::Format(name) => format!("packaging {name}"),
     };

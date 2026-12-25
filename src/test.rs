@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use crate::arch::Arch;
 use crate::build_config::BuildConfig;
 use crate::cargo_manifest::CargoManifest;
+use crate::clippy_gate::ClippyMode;
 use crate::config::BreadboxConfig;
 use crate::install::ResolvedInstall;
 use crate::linux::staging::StagedPaths;
@@ -85,6 +86,7 @@ fn build_config_with(breadbox: BreadboxConfig) -> BuildConfig {
         locked: true,
         keep_temp: false,
         test_mode: TestMode::default(),
+        clippy_mode: ClippyMode::default(),
     }
 }
 

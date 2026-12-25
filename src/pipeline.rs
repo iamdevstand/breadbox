@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::build_config::BuildConfig;
 use crate::cancel;
+use crate::clippy_gate::ClippyMode;
 use crate::components;
 use crate::dependencies;
 use crate::formats::{Format, required_dependencies};
@@ -68,6 +69,7 @@ pub fn run(config: &BuildConfig) -> Result<()> {
     let mut report = BuildReport::new(
         config.formats.iter().map(|format| format.name),
         config.tests_enabled(),
+        config.clippy_enabled(),
     );
     let result = run_steps(config, &mut report);
     if !cancel::requested()
@@ -75,6 +77,8 @@ pub fn run(config: &BuildConfig) -> Result<()> {
     {
         let reason = if config.test_mode == TestMode::Block && report.is_test_failed() {
             Some("test failed")
+        } else if config.clippy_mode == ClippyMode::Block && report.is_clippy_failed() {
+            Some("clippy failed")
         } else if report.is_binary_failed() {
             Some("binary failed")
         } else if report.has_format_failure() {
@@ -116,6 +120,21 @@ fn run_steps(config: &BuildConfig, report: &mut BuildReport) -> Result<()> {
                 )),
                 TestMode::Block => return Err(error),
                 TestMode::Off => unreachable!(),
+            },
+        }
+    }
+    if config.clippy_enabled() {
+        let result = step(report, StepRef::Clippy, || cargo_clippy(config));
+        match result {
+            Ok(()) => {}
+            Err(error) if cancel::requested() => return Err(error),
+            Err(error) => match config.clippy_mode {
+                ClippyMode::Warn => output::warning(&format!(
+                    "clippy failed, continuing: {}",
+                    short_error(&error)
+                )),
+                ClippyMode::Block => return Err(error),
+                ClippyMode::Off => unreachable!(),
             },
         }
     }
@@ -237,6 +256,16 @@ fn cargo_build(config: &BuildConfig) -> Result<()> {
 
 fn cargo_test(config: &BuildConfig) -> Result<()> {
     execute(&mut cargo_command(config, "test")).with_context(|| "cargo test failed")
+}
+
+fn cargo_clippy(config: &BuildConfig) -> Result<()> {
+    let mut command = cargo_command(config, "clippy");
+    command
+        .arg("--all-targets")
+        .arg("--")
+        .arg("-D")
+        .arg("warnings");
+    execute(&mut command).with_context(|| "cargo clippy failed")
 }
 
 pub(crate) fn execute(command: &mut Command) -> Result<()> {

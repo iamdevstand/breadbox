@@ -3,6 +3,7 @@ mod build_config;
 mod cancel;
 mod cargo_manifest;
 mod cli;
+mod clippy_gate;
 mod components;
 mod config;
 mod dependencies;

@@ -66,6 +66,7 @@ fn run(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<()> {
     output::section("Build");
     info_field("profile", &snapshot.profile);
     info_field("tests", config.tests.mode);
+    info_field("clippy", config.clippy.mode);
     info_field("output dir", snapshot.out_dir.display());
     info_field("binary path", snapshot.binary_path().display());
 

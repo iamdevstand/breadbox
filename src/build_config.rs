@@ -5,6 +5,7 @@ use anyhow::Result;
 use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
 use crate::cli::PathArgs;
+use crate::clippy_gate::ClippyMode;
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
 use crate::install::ResolvedInstall;
@@ -28,9 +29,11 @@ pub struct BuildConfig {
     pub locked: bool,
     pub keep_temp: bool,
     pub test_mode: TestMode,
+    pub clippy_mode: ClippyMode,
 }
 
 impl BuildConfig {
+    #[allow(clippy::too_many_arguments)]
     pub fn resolve(
         paths: &PathArgs,
         formats: &[Format],
@@ -39,6 +42,7 @@ impl BuildConfig {
         locked: bool,
         keep_temp: bool,
         test_mode: Option<TestMode>,
+        clippy_mode: Option<ClippyMode>,
     ) -> Result<Self> {
         let resolved_paths = ResolvedPaths::resolve(paths)?;
         let formats = formats.to_vec();
@@ -48,6 +52,7 @@ impl BuildConfig {
         breadbox.formats.ensure_allowed(&formats)?;
         crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let test_mode = test_mode.unwrap_or(breadbox.tests.mode);
+        let clippy_mode = clippy_mode.unwrap_or(breadbox.clippy.mode);
         let install =
             ResolvedInstall::resolve(&breadbox.install, &formats, &resolved_paths.project_root)?;
         breadbox.validate(&formats, &resolved_paths.project_root)?;
@@ -67,6 +72,7 @@ impl BuildConfig {
             locked,
             keep_temp,
             test_mode,
+            clippy_mode,
         })
     }
 
@@ -76,6 +82,10 @@ impl BuildConfig {
 
     pub fn tests_enabled(&self) -> bool {
         self.test_mode.enabled()
+    }
+
+    pub fn clippy_enabled(&self) -> bool {
+        self.clippy_mode.enabled()
     }
 
     pub fn target_dir(&self) -> &Path {

@@ -2,6 +2,7 @@ use anyhow::Result;
 use clap::Args as ClapArgs;
 
 use super::{FormatArgs, OutputArgs, PathArgs};
+use crate::clippy_gate::ClippyMode;
 use crate::output::ConfigSummaryMode;
 use crate::test_gate::TestMode;
 use crate::{build_config::BuildConfig, cancel, pipeline};
@@ -35,6 +36,14 @@ pub struct BuildArgs {
     pub tests: Option<TestMode>,
 
     #[arg(
+        long = "clippy",
+        value_name = "MODE",
+        value_enum,
+        help = "Override the configured cargo clippy gate"
+    )]
+    pub clippy: Option<ClippyMode>,
+
+    #[arg(
         long = "dry-run",
         help = "Print resolved configuration without building"
     )]
@@ -56,6 +65,7 @@ impl BuildArgs {
             self.locked(),
             self.keep_temp,
             self.tests,
+            self.clippy,
         )?;
         let mode = if self.dry_run {
             ConfigSummaryMode::DryRun

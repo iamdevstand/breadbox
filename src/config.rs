@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 pub(crate) use document::ConfigDocument;
 
+use crate::clippy_gate::ClippyConfig;
 use crate::components::ComponentsConfig;
 use crate::formats::{Format, FormatsConfig};
 use crate::install::InstallConfig;
@@ -32,6 +33,7 @@ pub struct BreadboxConfig {
     pub install: InstallConfig,
     pub formats: FormatsConfig,
     pub tests: TestConfig,
+    pub clippy: ClippyConfig,
 }
 
 impl BreadboxConfig {
