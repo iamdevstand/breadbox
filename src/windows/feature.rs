@@ -1,3 +1,5 @@
+//! Windows installer feature definitions and merge/lookup helpers.
+
 use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};

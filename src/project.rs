@@ -1,3 +1,5 @@
+//! Project path and metadata resolution.
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -9,6 +11,7 @@ use crate::config::BreadboxConfig;
 use crate::dependencies;
 use crate::platform::EXE_SUFFIX;
 
+/// Canonicalized project, manifest and optional config paths.
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedPaths {
     pub(crate) project_root: PathBuf,
@@ -16,6 +19,7 @@ pub(crate) struct ResolvedPaths {
     pub(crate) config_path: Option<PathBuf>,
 }
 
+/// Project/config paths used by commands that do not require a full build snapshot.
 #[derive(Debug, Clone)]
 pub(crate) struct ConfigPaths {
     pub(crate) project_root: PathBuf,
@@ -23,6 +27,7 @@ pub(crate) struct ConfigPaths {
 }
 
 impl ConfigPaths {
+    /// Resolves project root and optional config path without loading Cargo metadata.
     pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
         let project_root = resolve_project_root(paths.project_root())?;
         let config_path = resolve_config_path(&project_root, paths.config_path())?;
@@ -33,6 +38,7 @@ impl ConfigPaths {
     }
 }
 
+/// Canonicalizes the project root (or current directory when unset).
 pub(crate) fn resolve_project_root(project_root: Option<&Path>) -> Result<PathBuf> {
     let root = project_root
         .map(Path::to_path_buf)
@@ -41,6 +47,7 @@ pub(crate) fn resolve_project_root(project_root: Option<&Path>) -> Result<PathBu
         .with_context(|| format!("cannot resolve project root: {}", root.display()))
 }
 
+/// Resolves `path` relative to `root` when it is not absolute.
 pub(crate) fn resolve_path(root: &Path, path: impl AsRef<Path>) -> PathBuf {
     let path = path.as_ref();
     if path.is_absolute() {
@@ -102,6 +109,7 @@ fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
 }
 
 impl ResolvedPaths {
+    /// Resolves and canonicalizes manifest/config paths from CLI path args.
     pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
         let project_root = resolve_project_root(paths.project_root())?;
 
@@ -121,6 +129,7 @@ impl ResolvedPaths {
     }
 }
 
+/// Loaded project metadata needed by config interpolation and build resolution.
 #[derive(Debug, Clone)]
 pub(crate) struct ProjectSnapshot {
     pub(crate) paths: ResolvedPaths,
@@ -132,11 +141,13 @@ pub(crate) struct ProjectSnapshot {
 }
 
 impl ProjectSnapshot {
+    /// Resolves paths and metadata and checks that Cargo is available.
     pub(crate) fn load(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<Self> {
         let paths = ResolvedPaths::resolve(paths)?;
         Self::load_with_paths(paths, profile, out_dir)
     }
 
+    /// Like [`Self::load`], but uses already-resolved paths.
     pub(crate) fn load_with_paths(
         paths: ResolvedPaths,
         profile: &str,
@@ -146,11 +157,13 @@ impl ProjectSnapshot {
         Self::resolve_with_paths(paths, profile, out_dir)
     }
 
+    /// Resolves paths and metadata without checking host dependencies.
     pub(crate) fn resolve(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<Self> {
         let paths = ResolvedPaths::resolve(paths)?;
         Self::resolve_with_paths(paths, profile, out_dir)
     }
 
+    /// Resolves manifest/arch/output/binary-path metadata from paths.
     pub(crate) fn resolve_with_paths(
         paths: ResolvedPaths,
         profile: &str,
@@ -171,10 +184,12 @@ impl ProjectSnapshot {
         })
     }
 
+    /// Loads `breadbox.toml` (or defaults) using this snapshot for interpolation.
     pub(crate) fn breadbox_config(&self) -> Result<BreadboxConfig> {
         BreadboxConfig::load(self.paths.config_path.as_deref(), self)
     }
 
+    /// Path to the built application binary for the resolved profile.
     pub(crate) fn binary_path(&self) -> &Path {
         &self.binary_path
     }

@@ -1,3 +1,5 @@
+//! Fully resolved build inputs.
+
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -13,6 +15,10 @@ use crate::output;
 use crate::project::{ProjectSnapshot, ResolvedPaths};
 use crate::test_gate::TestMode;
 
+/// Resolved configuration for one `breadbox build`/doctor-style build run.
+///
+/// Constructed via [`BuildConfig::resolve`], which loads config/manifest data,
+/// validates selected formats and resolves install inputs for the target OS.
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
     pub project_root: PathBuf,
@@ -33,6 +39,10 @@ pub struct BuildConfig {
 }
 
 impl BuildConfig {
+    /// Resolves and validates a build configuration from CLI arguments.
+    ///
+    /// This reads Cargo/Breadbox metadata, enforces format allowlists and format
+    /// manifest requirements, applies CLI gate overrides and resolves install files.
     #[allow(clippy::too_many_arguments)]
     pub fn resolve(
         paths: &PathArgs,

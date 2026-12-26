@@ -1,3 +1,10 @@
+//! Build orchestration.
+//!
+//! The pipeline resolves host dependencies, runs configured cargo gates, builds the
+//! binary once, prepares shared component artifacts, then builds each selected
+//! format. Failures are recorded in [`BuildReport`] so the final summary reflects
+//! what actually ran.
+
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,18 +25,21 @@ use crate::test_gate::TestMode;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Per-format build input shared by format builders and component hooks.
 pub struct BuildContext<'a> {
     pub config: &'a BuildConfig,
     pub temp: &'a Path,
     pub format: Format,
 }
 
+/// Temporary build workspace removed on drop unless explicitly retained.
 struct TempDir {
     path: PathBuf,
     keep: bool,
 }
 
 impl TempDir {
+    /// Creates a unique temp directory for a build run.
     fn new() -> Result<Self> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -51,6 +61,7 @@ impl TempDir {
         &self.path
     }
 
+    /// Prevents cleanup and returns the directory path for diagnostics.
     fn into_path(mut self) -> PathBuf {
         self.keep = true;
         self.path.clone()
@@ -65,6 +76,10 @@ impl Drop for TempDir {
     }
 }
 
+/// Runs the full build pipeline and prints a summary.
+///
+/// Returns an error for build failures. Interrupt requests are surfaced via the
+/// process exit code in the CLI layer after a canceled summary is printed.
 pub fn run(config: &BuildConfig) -> Result<()> {
     let mut report = BuildReport::new(
         config.formats.iter().map(|format| format.name),
@@ -105,6 +120,11 @@ pub fn run(config: &BuildConfig) -> Result<()> {
     result
 }
 
+/// Executes pipeline stages in order and records step outcomes.
+///
+/// Gate failures honor `warn`/`block` modes. Format builds continue after a
+/// non-interrupt failure so other formats can be attempted. Temp files are kept
+/// on format failure or `--keep-temp`.
 fn run_steps(config: &BuildConfig, report: &mut BuildReport) -> Result<()> {
     cancel::abort_if_requested()?;
     check_dependencies(config)?;
@@ -225,11 +245,13 @@ fn short_error(error: &anyhow::Error) -> String {
     }
 }
 
+/// Validates host tools required by the selected formats/config.
 fn check_dependencies(config: &BuildConfig) -> Result<()> {
     let dependencies = required_dependencies(&config.formats, &config.breadbox.formats);
     dependencies::require(&config.project_root, &dependencies)
 }
 
+/// Builds a cargo command with shared project/profile/target/lock settings.
 fn cargo_command(config: &BuildConfig, subcommand: &str) -> Command {
     let mut command = Command::new("cargo");
     command.arg(subcommand);
@@ -268,6 +290,9 @@ fn cargo_clippy(config: &BuildConfig) -> Result<()> {
     execute(&mut command).with_context(|| "cargo clippy failed")
 }
 
+/// Runs a child process while polling for cancellation.
+///
+/// On cancellation the child is killed and an interrupted error is returned.
 pub(crate) fn execute(command: &mut Command) -> Result<()> {
     let description = describe(command);
     let mut child = command
@@ -307,6 +332,7 @@ fn describe(command: &Command) -> String {
     parts.join(" ")
 }
 
+/// Runs a named report step with timing/output and cancellation-aware status updates.
 fn step<T, F>(report: &mut BuildReport, id: StepRef<'_>, action: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,

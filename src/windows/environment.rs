@@ -1,3 +1,5 @@
+//! Windows installer environment-variable entries (including PATH) and scope resolution.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, anyhow, bail};

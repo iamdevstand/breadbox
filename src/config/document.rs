@@ -1,3 +1,5 @@
+//! Raw TOML config document handling.
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -7,6 +9,10 @@ use crate::project::ProjectSnapshot;
 
 use super::interpolation;
 
+/// Parsed but not-yet-deserialized `breadbox.toml`.
+///
+/// Keeping the raw TOML value allows interpolation to operate before strict
+/// struct deserialization.
 #[derive(Debug, Clone)]
 pub(crate) struct ConfigDocument {
     path: Option<PathBuf>,

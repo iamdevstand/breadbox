@@ -1,5 +1,8 @@
+//! Host architecture detection.
+
 use anyhow::{Result, bail};
 
+/// Supported CPU architectures for packaging metadata and paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arch {
     X86,

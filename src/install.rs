@@ -1,3 +1,8 @@
+//! Install file configuration and resolution.
+//!
+//! `[install.<target>]` entries are validated and resolved into concrete source/
+//! destination mappings for the selected formats (currently Linux/Windows).
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -15,6 +20,7 @@ pub(crate) use file::{
 };
 pub(crate) use target::InstallTarget;
 
+/// User-configured install targets from `breadbox.toml`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct InstallConfig {
@@ -24,6 +30,7 @@ pub struct InstallConfig {
     targets: BTreeMap<String, toml::Value>,
 }
 
+/// Format-filtered, resolved install files ready for staging/packaging.
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedInstall {
     linux: Vec<crate::linux::install::ResolvedInstallFile>,
@@ -31,6 +38,7 @@ pub struct ResolvedInstall {
 }
 
 impl ResolvedInstall {
+    /// Resolves configured install files for targets required by `formats`.
     pub fn resolve(config: &InstallConfig, formats: &[Format], root: &Path) -> Result<Self> {
         config.validate_targets(formats)?;
         let mut resolved = Self::default();
@@ -56,6 +64,7 @@ impl ResolvedInstall {
         Ok(resolved)
     }
 
+    /// Returns Linux install files applicable to `format`.
     pub fn linux_files_for(
         &self,
         format: Format,
@@ -69,6 +78,7 @@ impl ResolvedInstall {
             .collect()
     }
 
+    /// Returns Windows install files applicable to `format`.
     pub fn windows_files_for(
         &self,
         format: Format,
@@ -84,6 +94,7 @@ impl ResolvedInstall {
 }
 
 impl InstallConfig {
+    /// Validates per-target install config sections.
     pub fn validate(&self) -> Result<()> {
         if let Some(files) = &self.linux {
             files.validate()?;

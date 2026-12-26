@@ -1,3 +1,5 @@
+//! Host dependency discovery and validation.
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -6,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use crate::platform::is_executable_file;
 use crate::project::resolve_path;
 
+/// A host dependency required by selected formats/components.
 #[derive(Debug, Clone, Copy)]
 pub enum Dependency {
     Tool {
@@ -26,17 +29,23 @@ pub enum Dependency {
     },
 }
 
+/// A possible executable location for a dependency.
 #[derive(Debug, Clone, Copy)]
 pub enum ToolCandidate {
+    /// Read an explicit executable path from an environment variable.
     Env(&'static str),
+    /// Look under a Program Files-style environment root.
     ProgramFiles(&'static str, &'static str),
+    /// Search for a program name on `PATH` (or a direct path).
     Program(&'static str),
 }
 
 pub(crate) const CARGO_MESSAGE: &str = "Install Rust with rustup: https://rustup.rs";
 
+/// Required Cargo tool dependency.
 pub const CARGO: Dependency = Dependency::tool_with_message("cargo", CARGO_MESSAGE);
 
+/// A missing or unusable host dependency reported to the user.
 #[derive(Debug)]
 pub struct MissingDependency {
     pub label: String,
@@ -60,6 +69,7 @@ impl std::fmt::Display for MissingDependency {
 }
 
 impl Dependency {
+    /// Declares a required program looked up by name/path.
     pub const fn tool_with_message(name: &'static str, message: &'static str) -> Self {
         Self::Tool {
             name,
@@ -67,6 +77,7 @@ impl Dependency {
         }
     }
 
+    /// Declares a dependency satisfied by the first available candidate.
     pub const fn preferred_tool_with_message(
         label: &'static str,
         candidates: &'static [ToolCandidate],
@@ -79,6 +90,7 @@ impl Dependency {
         }
     }
 
+    /// Declares a candidate tool that must also respond to a probe command.
     pub const fn preferred_tool_command_with_message(
         label: &'static str,
         candidates: &'static [ToolCandidate],
@@ -95,6 +107,7 @@ impl Dependency {
         }
     }
 
+    /// Display label used in diagnostics.
     pub fn label(self) -> String {
         match self {
             Self::Tool { name, .. } => name.to_string(),
@@ -104,6 +117,7 @@ impl Dependency {
         }
     }
 
+    /// Optional user-facing remediation hint.
     pub const fn message(self) -> Option<&'static str> {
         match self {
             Self::Tool { message, .. }
@@ -112,10 +126,12 @@ impl Dependency {
         }
     }
 
+    /// Returns `true` when the dependency is usable.
     pub fn is_available(self, root: &Path) -> bool {
         self.availability(root).is_ok_and(|available| available)
     }
 
+    /// Checks availability, returning errors for invalid explicit configuration.
     pub fn availability(self, root: &Path) -> Result<bool> {
         Ok(match self {
             Self::Tool { name, .. } => tool_available(root, name),
@@ -133,6 +149,7 @@ impl Dependency {
     }
 }
 
+/// Returns missing/invalid dependencies, de-duplicated by label.
 pub fn missing(root: &Path, dependencies: &[Dependency]) -> Vec<MissingDependency> {
     let mut seen = Vec::new();
     let mut result = Vec::new();
@@ -171,6 +188,7 @@ fn format_missing(missing: &[MissingDependency]) -> String {
         .join("\n")
 }
 
+/// Errors when any required dependency is missing or invalid.
 pub fn require(root: &Path, dependencies: &[Dependency]) -> Result<()> {
     let missing = missing(root, dependencies);
     if missing.is_empty() {
@@ -183,6 +201,7 @@ pub fn require(root: &Path, dependencies: &[Dependency]) -> Result<()> {
     )
 }
 
+/// Resolves the first usable candidate path, if any.
 pub fn preferred_tool_path(root: &Path, candidates: &[ToolCandidate]) -> Result<Option<PathBuf>> {
     for candidate in candidates {
         if let Some(path) = candidate.resolve(root) {

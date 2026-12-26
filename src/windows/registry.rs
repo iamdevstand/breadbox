@@ -1,8 +1,14 @@
+//! Windows registry model shared by config, components and format backends.
+//!
+//! This module defines typed registry roots/kinds/values plus validation helpers.
+//! Backend-specific rendering lives in format modules (Inno/WiX).
+
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::validation::Validation;
 
+/// Base directory used by installed-path registry values.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum InstallBase {
@@ -14,6 +20,7 @@ pub(crate) enum InstallBase {
     CommonAppData,
 }
 
+/// Registry hive/view selector.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum RegistryRoot {
@@ -86,6 +93,7 @@ impl RegistryRoot {
     }
 }
 
+/// Registry value data type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum RegistryValueKind {
@@ -99,6 +107,7 @@ pub(crate) enum RegistryValueKind {
     None,
 }
 
+/// Backend-mapped registry write/delete behavior flags.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum RegistryFlag {
@@ -120,6 +129,7 @@ pub(crate) enum RegistryFlag {
     UninsDeleteValue,
 }
 
+/// Path-based registry value payload resolved against an install base.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct InstalledPathValue {
@@ -130,6 +140,7 @@ pub(crate) struct InstalledPathValue {
     pub(crate) args: Option<String>,
 }
 
+/// Registry value payload: literal text or installed-path reference.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum RegistryValueData {
@@ -137,6 +148,7 @@ pub(crate) enum RegistryValueData {
     InstalledPath(InstalledPathValue),
 }
 
+/// A registry value entry to be written by a Windows installer.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct RegistryValue {
@@ -155,6 +167,7 @@ pub(crate) struct RegistryValue {
 }
 
 impl RegistryValue {
+    /// Returns the referenced Windows feature id, if any.
     pub(crate) fn feature(&self) -> Option<&str> {
         self.feature
             .as_deref()
@@ -163,6 +176,10 @@ impl RegistryValue {
     }
 }
 
+/// A registry value probe used by runtime dependency checks.
+///
+/// Probes must use a concrete hive (not `HKA`) and are validated for safe
+/// rendering into installer condition expressions.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct RegistryProbe {
@@ -172,6 +189,7 @@ pub(crate) struct RegistryProbe {
     pub(crate) reject: Option<String>,
 }
 
+/// Validates a registry probe for runtime-check usage.
 pub(crate) fn validate_probe(field: &str, probe: &RegistryProbe) -> Result<()> {
     let mut validation = Validation::new();
     match probe.root {
@@ -290,10 +308,12 @@ fn validate_relative_path(id: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// Parses a decimal or `0x`-prefixed unsigned integer.
 pub(crate) fn parse_integer(value: &str) -> Result<u64> {
     parse_integer_radix(value).map(|(number, _)| number)
 }
 
+/// Parses an unsigned integer and reports whether hex notation was used.
 pub(crate) fn parse_integer_radix(value: &str) -> Result<(u64, bool)> {
     let value = value.trim();
     let (parsed, hex) = if let Some(hex) = value
@@ -309,6 +329,7 @@ pub(crate) fn parse_integer_radix(value: &str) -> Result<(u64, bool)> {
         .map_err(|_| anyhow!("value '{value}' is not an unsigned integer"))
 }
 
+/// Parses a hex-byte list (comma/whitespace separated) into normalized lowercase bytes.
 pub(crate) fn parse_binary_bytes(value: &str) -> Result<Vec<String>> {
     let bytes = value
         .split(|character: char| character == ',' || character.is_whitespace())
@@ -325,6 +346,7 @@ pub(crate) fn parse_binary_bytes(value: &str) -> Result<Vec<String>> {
     Ok(bytes.iter().map(|byte| byte.to_ascii_lowercase()).collect())
 }
 
+/// Creates the per-install-format marker registry value.
 pub(crate) fn install_marker(
     app_name: &str,
     publisher: Option<&str>,
@@ -341,6 +363,7 @@ pub(crate) fn install_marker(
     }
 }
 
+/// Collects config, component and install-marker registry values for a Windows format.
 pub(crate) fn collect(
     context: &crate::pipeline::BuildContext,
     format: &str,
@@ -362,6 +385,7 @@ pub(crate) fn collect(
     Ok(registry)
 }
 
+/// Computes the registry subkey used for install marker values.
 pub(crate) fn install_marker_subkey(app_name: &str, publisher: Option<&str>) -> String {
     let publisher = publisher.map(str::trim).filter(|value| !value.is_empty());
     match publisher {

@@ -1,5 +1,9 @@
+//! Install target definitions used by format specs.
+
 use anyhow::Result;
 
+/// A named install destination namespace (e.g. `linux`, `windows`) with
+/// target-specific destination validation.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InstallTarget {
     key: &'static str,

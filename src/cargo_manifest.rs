@@ -1,3 +1,5 @@
+//! Cargo metadata loading and binary-target selection.
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -5,6 +7,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
+/// Cargo package metadata used by config interpolation and packaging.
 #[derive(Debug, Clone)]
 pub struct CargoManifest {
     pub package_name: String,
@@ -59,6 +62,10 @@ struct Target {
 }
 
 impl CargoManifest {
+    /// Loads package metadata via `cargo metadata --no-deps` and selects a binary target.
+    ///
+    /// Selection prefers `package.default-run`. Otherwise requires exactly one
+    /// buildable `bin` target given default-enabled features.
     pub fn load(manifest_path: &Path) -> Result<Self> {
         let output = Command::new("cargo")
             .arg("metadata")

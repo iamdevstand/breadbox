@@ -1,8 +1,11 @@
+//! Build step reporting model used by the pipeline and CLI summary output.
+
 use std::fmt::Display;
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// Overall result of a build run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuildOutcome {
     Succeeded,
@@ -10,6 +13,7 @@ pub(crate) enum BuildOutcome {
     Interrupted,
 }
 
+/// Execution state for one reported step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepStatus {
     Succeeded,
@@ -19,6 +23,7 @@ pub(crate) enum StepStatus {
 }
 
 impl StepStatus {
+    /// Human-readable label used by CLI summary output.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Succeeded => "Succeeded",
@@ -29,6 +34,7 @@ impl StepStatus {
     }
 }
 
+/// Identifies a mutable row in [`BuildReport`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepRef<'a> {
     Test,
@@ -37,10 +43,14 @@ pub(crate) enum StepRef<'a> {
     Format(&'a str),
 }
 
+/// Extra per-step information shown in the summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StepDetail {
+    /// Produced artifact path.
     Artifact(PathBuf),
+    /// Short error message.
     Error(String),
+    /// Static explanatory note (e.g. why a step was not run).
     Note(&'static str),
 }
 
@@ -64,6 +74,7 @@ fn display_artifact(path: &Path, root: &Path) -> String {
         })
 }
 
+/// One summary row for a setup/test/clippy/binary/format step.
 #[derive(Debug)]
 pub(crate) struct StepRow {
     pub(crate) name: String,
@@ -86,11 +97,13 @@ impl StepRow {
         self.detail.is_some()
     }
 
+    /// Formats the detail for display, making artifact paths relative to `root` when possible.
     pub(crate) fn detail(&self, root: &Path) -> Option<String> {
         self.detail.as_ref().map(|detail| detail.text(root))
     }
 }
 
+/// Records a retained temporary build directory and why it was kept.
 #[derive(Debug)]
 pub(crate) struct TempNote {
     reason: &'static str,
@@ -107,6 +120,7 @@ impl TempNote {
     }
 }
 
+/// Mutable build summary collected during pipeline execution.
 #[derive(Debug)]
 pub(crate) struct BuildReport {
     started: Instant,
@@ -119,6 +133,7 @@ pub(crate) struct BuildReport {
 }
 
 impl BuildReport {
+    /// Creates a report with optional gate rows and one row per selected format.
     pub(crate) fn new(
         formats: impl IntoIterator<Item = impl Into<String>>,
         tests_enabled: bool,
@@ -135,12 +150,14 @@ impl BuildReport {
         }
     }
 
+    /// Marks a step as successful.
     pub(crate) fn succeed(&mut self, step: StepRef<'_>, duration: Duration) {
         let row = self.row_mut(step);
         row.status = StepStatus::Succeeded;
         row.duration = Some(duration);
     }
 
+    /// Marks a step as failed and records a short error detail.
     pub(crate) fn fail(&mut self, step: StepRef<'_>, duration: Duration, error: impl Display) {
         let row = self.row_mut(step);
         row.status = StepStatus::Failed;
@@ -148,6 +165,7 @@ impl BuildReport {
         row.detail = Some(StepDetail::Error(error.to_string()));
     }
 
+    /// Records a setup/preflight failure before normal step rows begin.
     pub(crate) fn fail_setup(&mut self, error: impl Display) {
         let mut row = StepRow::new("setup");
         row.status = StepStatus::Failed;
@@ -155,12 +173,14 @@ impl BuildReport {
         self.setup = Some(row);
     }
 
+    /// Marks a step as canceled.
     pub(crate) fn cancel(&mut self, step: StepRef<'_>, duration: Duration) {
         let row = self.row_mut(step);
         row.status = StepStatus::Canceled;
         row.duration = Some(duration);
     }
 
+    /// Marks rows that never started as canceled after an interrupt.
     pub(crate) fn cancel_pending(&mut self) {
         for row in self.rows_mut() {
             if row.status == StepStatus::NotRun && row.duration.is_none() {
@@ -169,6 +189,7 @@ impl BuildReport {
         }
     }
 
+    /// Annotates rows that never started with a reason they were skipped.
     pub(crate) fn mark_unattempted(&mut self, reason: &'static str) {
         for row in self.rows_mut() {
             if row.status == StepStatus::NotRun && row.duration.is_none() {
@@ -199,11 +220,13 @@ impl BuildReport {
         self.binary.status == StepStatus::Failed
     }
 
+    /// Stores a produced artifact path for a format row.
     pub(crate) fn artifact(&mut self, name: &str, path: &Path) {
         let row = self.row_mut(StepRef::Format(name));
         row.detail = Some(StepDetail::Artifact(path.to_path_buf()));
     }
 
+    /// Records that the temporary build directory was intentionally retained.
     pub(crate) fn temp_retained(&mut self, path: &Path, reason: &'static str) {
         self.temp = Some(TempNote {
             reason,
@@ -235,6 +258,7 @@ impl BuildReport {
         self.temp.as_ref()
     }
 
+    /// Total wall-clock time since report creation.
     pub(crate) fn total_elapsed(&self) -> Duration {
         self.started.elapsed()
     }

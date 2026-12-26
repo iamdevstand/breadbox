@@ -1,3 +1,15 @@
+//! `${...}` interpolation for `breadbox.toml`.
+//!
+//! Supported namespaces:
+//! - `config:` reads values from the current config (excluding `variables`).
+//! - `manifest:` reads Cargo manifest-derived values.
+//! - `build:` reads resolved build values (profile, arch, paths).
+//! - `var:` reads from top-level `[variables]`.
+//!
+//! Whole-string tokens preserve typed TOML values. Embedded tokens stringify.
+//! `$${...}` escapes a token literally. Conversions (`|str|int|float|bool`) are
+//! supported for scalar coercion.
+
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -53,6 +65,7 @@ struct ExpansionContext<'a> {
     snapshot: Option<&'a ProjectSnapshot>,
 }
 
+/// Expands interpolation tokens in-place and removes the `[variables]` table.
 pub(crate) fn expand(
     root: &mut toml::Value,
     snapshot: Option<&ProjectSnapshot>,

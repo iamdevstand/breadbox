@@ -1,7 +1,10 @@
+//! Error-accumulation helper for config validation.
+
 use std::collections::HashSet;
 
 use anyhow::{Error, Result};
 
+/// Collects multiple validation errors, deduplicating identical messages.
 #[derive(Default)]
 pub(crate) struct Validation {
     errors: Vec<Error>,

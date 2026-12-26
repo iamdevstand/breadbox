@@ -1,3 +1,5 @@
+//! Cooperative cancellation (Ctrl+C) support.
+
 use std::error::Error as StdError;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -1,3 +1,10 @@
+//! Packaging format registry and selection.
+//!
+//! Each supported format is a static [`Format`] spec with host support,
+//! dependency requirements, optional config/manifest validation hooks and a
+//! build function. Selection is driven by CLI `--format` values plus
+//! `formats.allowed` in config.
+
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -37,6 +44,7 @@ static FORMATS: &[Format] = &[
     wix::SPEC,
 ];
 
+/// Format-specific config and optional project format allowlist.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct FormatsConfig {
@@ -51,10 +59,14 @@ pub(crate) struct FormatsConfig {
 }
 
 impl FormatsConfig {
+    /// Validates the allowlist syntax (if present).
     pub(crate) fn validate(&self) -> Result<()> {
         self.allowed_formats().map(|_| ())
     }
 
+    /// Ensures all selected formats are permitted by `formats.allowed`.
+    ///
+    /// When `allowed` is omitted, all known formats are permitted.
     pub(crate) fn ensure_allowed(&self, selected: &[Format]) -> Result<()> {
         let Some(allowed) = self.allowed_formats()? else {
             return Ok(());
@@ -117,16 +129,29 @@ type ValidateConfigFn = fn(&BreadboxConfig, &Path) -> Result<()>;
 type BuildFn = fn(&BuildContext) -> Result<PathBuf>;
 type ConfigDependenciesFn = fn(&FormatsConfig) -> &'static [Dependency];
 
+/// Static specification for a packaging format.
+///
+/// Add a new format by defining a `const SPEC: Format` in its module and
+/// registering it in `FORMATS`.
 #[derive(Clone, Copy)]
 pub(crate) struct Format {
+    /// CLI/config format name (e.g. `deb`, `wix`).
     pub(crate) name: &'static str,
+    /// One-line description shown in CLI help/listing.
     pub(crate) description: &'static str,
+    /// Host OS required to build this format.
     pub(crate) host: Host,
+    /// Install target namespaces this format consumes.
     pub(crate) install_targets: &'static [InstallTarget],
+    /// Extra Cargo manifest validation required by this format.
     pub(crate) validate_manifest: Option<ValidateManifestFn>,
+    /// Extra config validation required by this format.
     pub(crate) validate_config: Option<ValidateConfigFn>,
+    /// Builds the format artifact and returns its output path.
     pub(crate) build: BuildFn,
+    /// Always-required host dependencies for this format.
     pub(crate) dependencies: &'static [Dependency],
+    /// Additional host dependencies derived from format config.
     pub(crate) config_dependencies: Option<ConfigDependenciesFn>,
 }
 
@@ -147,6 +172,7 @@ impl Format {
         config_dependencies: None,
     };
 
+    /// Returns whether this format can run on the current host OS.
     pub(crate) fn supports_host(self) -> bool {
         match self.host {
             Host::Any => true,
@@ -171,6 +197,7 @@ impl Format {
         self.host == Host::Windows
     }
 
+    /// Builds the format after enforcing host compatibility.
     pub(crate) fn build(self, context: &BuildContext) -> Result<PathBuf> {
         if !self.supports_host() {
             bail!(
@@ -225,6 +252,7 @@ impl FromStr for Format {
     }
 }
 
+/// Runs format-specific Cargo manifest validation for selected formats.
 pub(crate) fn validate_manifest(manifest: &CargoManifest, formats: &[Format]) -> Result<()> {
     for format in formats {
         if let Some(validate_manifest) = format.validate_manifest {
@@ -234,6 +262,7 @@ pub(crate) fn validate_manifest(manifest: &CargoManifest, formats: &[Format]) ->
     Ok(())
 }
 
+/// Runs format/platform config validation for selected formats.
 pub(crate) fn validate_config(
     config: &BreadboxConfig,
     formats: &[Format],
@@ -258,14 +287,17 @@ pub(crate) fn validate_config(
     validation.finish()
 }
 
+/// Returns `true` when any selected format is a Linux package format.
 pub(crate) fn has_linux_package(formats: &[Format]) -> bool {
     formats.iter().any(|format| format.is_linux_package())
 }
 
+/// Returns `true` when any selected format is a Windows package format.
 pub(crate) fn has_windows_package(formats: &[Format]) -> bool {
     formats.iter().any(|format| format.is_windows_package())
 }
 
+/// Lists formats supported by the current host OS.
 pub(crate) fn host_supported_formats() -> Vec<Format> {
     FORMATS
         .iter()
@@ -274,6 +306,7 @@ pub(crate) fn host_supported_formats() -> Vec<Format> {
         .collect()
 }
 
+/// Collects unique install targets required by selected formats, preserving order.
 pub(crate) fn install_targets(formats: &[Format]) -> Vec<InstallTarget> {
     let mut targets = Vec::new();
     for format in formats {
@@ -286,6 +319,7 @@ pub(crate) fn install_targets(formats: &[Format]) -> Vec<InstallTarget> {
     targets
 }
 
+/// Returns static host dependencies for formats (always includes Cargo).
 pub(crate) fn static_dependencies(formats: &[Format]) -> Vec<Dependency> {
     let mut dependencies = vec![CARGO];
     for format in formats {
@@ -294,6 +328,7 @@ pub(crate) fn static_dependencies(formats: &[Format]) -> Vec<Dependency> {
     dependencies
 }
 
+/// Returns static plus config-dependent host dependencies for selected formats.
 pub(crate) fn required_dependencies(
     formats: &[Format],
     format_configs: &FormatsConfig,

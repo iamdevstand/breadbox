@@ -1,3 +1,10 @@
+//! Optional build/package components.
+//!
+//! Components contribute extra files, metadata or platform-specific behavior to
+//! selected formats (e.g. licenses, completions, desktop entries, Windows PATH/
+//! registry/runtime checks). Each component declares when it is enabled and which
+//! hooks it implements.
+
 mod add_to_path;
 mod browser_registration;
 mod completions;
@@ -59,6 +66,7 @@ type DesktopEntriesFn = fn(&BuildContext, &mut DesktopEntries) -> Result<()>;
 type WindowsFeaturesFn = fn(&BreadboxConfig, &[Format]) -> Result<BTreeMap<String, WindowsFeature>>;
 type WindowsRuntimeChecksFn = fn(&BreadboxConfig, &[Format]) -> Result<Vec<RuntimeCheck>>;
 
+/// Declares which package families a component can apply to.
 #[derive(Clone, Copy)]
 enum FormatSupport {
     AnyPackage,
@@ -74,19 +82,34 @@ impl FormatSupport {
     }
 }
 
+/// Declarative component hook table used by [`COMPONENTS`].
+///
+/// Add a component by defining a `SPEC` and registering it in `COMPONENTS`.
 #[derive(Clone, Copy)]
 struct Component {
+    /// Internal component name (used for logs and temp dir names).
     name: &'static str,
+    /// Returns whether the component is configured/enabled.
     enabled: fn(&ComponentsConfig) -> bool,
+    /// Package families this component can run for.
     format_support: FormatSupport,
+    /// Config validation hook.
     validate: Option<ValidateFn>,
+    /// Pre-format build hook (writes into a component temp directory).
     prepare: Option<PrepareFn>,
+    /// Linux staging hook for adding files/metadata to the staged install tree.
     stage_linux: Option<StageLinuxFn>,
+    /// Windows hook that contributes install files.
     windows_files: Option<WindowsFilesFn>,
+    /// Windows hook that contributes registry values.
     windows_registry: Option<WindowsRegistryFn>,
+    /// Windows hook that contributes installer feature definitions.
     windows_features: Option<WindowsFeaturesFn>,
+    /// Windows hook that contributes environment-variable entries.
     windows_environment: Option<WindowsEnvironmentFn>,
+    /// Linux hook that contributes `.desktop` entries.
     desktop_entries: Option<DesktopEntriesFn>,
+    /// Windows hook that contributes runtime prerequisite checks.
     windows_runtime_checks: Option<WindowsRuntimeChecksFn>,
 }
 
@@ -141,6 +164,7 @@ fn enabled_components<'a>(
         .filter(move |component| component.is_enabled(components, formats))
 }
 
+/// Validates enabled components for the selected formats.
 pub(crate) fn validate(config: &BreadboxConfig, root: &Path, formats: &[Format]) -> Result<()> {
     let mut validation = Validation::new();
     for component in enabled_components(&config.components, formats) {
@@ -151,6 +175,7 @@ pub(crate) fn validate(config: &BreadboxConfig, root: &Path, formats: &[Format])
     validation.finish()
 }
 
+/// Runs component prepare hooks into per-component temp directories.
 pub(crate) fn prepare(config: &BuildConfig, temp: &Path) -> Result<()> {
     for component in enabled_components(&config.breadbox.components, &config.formats) {
         let Some(prepare) = component.prepare else {
@@ -170,6 +195,7 @@ pub(crate) fn prepare(config: &BuildConfig, temp: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Lets enabled components add staged Linux install files.
 pub(crate) fn stage_linux(
     context: &BuildContext,
     root: &Path,
@@ -184,6 +210,7 @@ pub(crate) fn stage_linux(
     Ok(())
 }
 
+/// Collects Windows install files contributed by enabled components.
 pub(crate) fn windows_files(context: &BuildContext) -> Result<Vec<ResolvedInstallFile>> {
     let mut files = Vec::new();
     let formats = std::slice::from_ref(&context.format);
@@ -195,6 +222,7 @@ pub(crate) fn windows_files(context: &BuildContext) -> Result<Vec<ResolvedInstal
     Ok(files)
 }
 
+/// Collects and validates Windows registry values contributed by components.
 pub(crate) fn windows_registry(context: &BuildContext) -> Result<Vec<RegistryValue>> {
     let mut entries = Vec::new();
     let formats = std::slice::from_ref(&context.format);
@@ -209,6 +237,7 @@ pub(crate) fn windows_registry(context: &BuildContext) -> Result<Vec<RegistryVal
     Ok(entries)
 }
 
+/// Merges Windows feature definitions contributed by enabled components.
 pub(crate) fn windows_features(
     config: &BreadboxConfig,
     formats: &[Format],
@@ -222,6 +251,7 @@ pub(crate) fn windows_features(
     Ok(features)
 }
 
+/// Collects and validates Windows environment entries contributed by components.
 pub(crate) fn windows_environment(
     config: &BreadboxConfig,
     formats: &[Format],
@@ -238,6 +268,7 @@ pub(crate) fn windows_environment(
     Ok(entries)
 }
 
+/// Collects Windows runtime prerequisite checks from enabled components.
 pub(crate) fn windows_runtime_checks(
     config: &BreadboxConfig,
     formats: &[Format],
@@ -251,6 +282,7 @@ pub(crate) fn windows_runtime_checks(
     Ok(checks)
 }
 
+/// Lets enabled components contribute Linux desktop entries.
 pub(crate) fn desktop_entries(context: &BuildContext, entries: &mut DesktopEntries) -> Result<()> {
     let formats = std::slice::from_ref(&context.format);
     for component in enabled_components(&context.config.breadbox.components, formats) {
