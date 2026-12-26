@@ -12,6 +12,7 @@ mod install;
 mod linux;
 mod output;
 mod pipeline;
+mod platform;
 mod project;
 mod report;
 #[cfg(test)]

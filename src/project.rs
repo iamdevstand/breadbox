@@ -7,6 +7,7 @@ use crate::cargo_manifest::CargoManifest;
 use crate::cli::PathArgs;
 use crate::config::BreadboxConfig;
 use crate::dependencies;
+use crate::platform::EXE_SUFFIX;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedPaths {
@@ -184,11 +185,7 @@ fn resolve_out_dir(project_root: &Path, out_dir: Option<&Path>) -> PathBuf {
 }
 
 fn resolve_binary_path(target_dir: &Path, profile: &str, binary_name: &str) -> PathBuf {
-    let name = if cfg!(windows) {
-        format!("{binary_name}.exe")
-    } else {
-        binary_name.to_string()
-    };
+    let name = format!("{binary_name}{EXE_SUFFIX}");
     let profile = match profile {
         "dev" | "test" | "debug" => "debug",
         "release" | "bench" => "release",

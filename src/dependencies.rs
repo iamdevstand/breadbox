@@ -3,6 +3,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+use crate::platform::is_executable_file;
 use crate::project::resolve_path;
 
 #[derive(Debug, Clone, Copy)]
@@ -292,18 +293,4 @@ fn pathextensions() -> Vec<String> {
         .filter(|extension| !extension.is_empty())
         .map(|extension| extension.to_string())
         .collect()
-}
-
-#[cfg(unix)]
-fn is_executable_file(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-
-    std::fs::metadata(path)
-        .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
 }

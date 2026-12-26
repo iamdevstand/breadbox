@@ -110,22 +110,30 @@ impl CompletionsArgs {
 }
 
 fn default_target(shell: Shell) -> Result<PathBuf> {
-    if cfg!(windows) {
-        return match shell {
-            Shell::PowerShell => {
-                Ok(windows_home_dir()?.join("Documents/PowerShell/completions/breadbox.ps1"))
-            }
+    #[cfg(windows)]
+    {
+        match shell {
+            Shell::PowerShell => Ok(home_dir()
+                .context("cannot determine home directory for completion install")?
+                .join("Documents/PowerShell/completions/breadbox.ps1")),
             _ => bail!(
                 "automatic install is not supported for this shell on Windows; use --path <PATH>"
             ),
-        };
+        }
     }
-
-    match shell {
-        Shell::Bash => Ok(data_home()?.join("bash-completion/completions/breadbox")),
-        Shell::Zsh => Ok(data_home()?.join("zsh/site-functions/_breadbox")),
-        Shell::Fish => Ok(config_home()?.join("fish/completions/breadbox.fish")),
-        _ => bail!("automatic install is not supported for this shell; use --path <PATH>"),
+    #[cfg(unix)]
+    {
+        match shell {
+            Shell::Bash => Ok(data_home()?.join("bash-completion/completions/breadbox")),
+            Shell::Zsh => Ok(data_home()?.join("zsh/site-functions/_breadbox")),
+            Shell::Fish => Ok(config_home()?.join("fish/completions/breadbox.fish")),
+            _ => bail!("automatic install is not supported for this shell; use --path <PATH>"),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = shell;
+        bail!("automatic install is not supported on this platform; use --path <PATH>")
     }
 }
 
@@ -163,6 +171,15 @@ fn parent_dir(path: &Path) -> Option<&Path> {
         .filter(|parent| !parent.as_os_str().is_empty())
 }
 
+#[cfg(windows)]
+fn home_dir() -> Option<PathBuf> {
+    env::var_os("USERPROFILE")
+        .or_else(|| env::var_os("HOME"))
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+#[cfg(unix)]
 fn home_dir() -> Option<PathBuf> {
     env::var_os("HOME")
         .or_else(|| env::var_os("USERPROFILE"))
@@ -170,14 +187,7 @@ fn home_dir() -> Option<PathBuf> {
         .filter(|path| !path.as_os_str().is_empty())
 }
 
-fn windows_home_dir() -> Result<PathBuf> {
-    env::var_os("USERPROFILE")
-        .or_else(|| env::var_os("HOME"))
-        .map(PathBuf::from)
-        .filter(|path| !path.as_os_str().is_empty())
-        .context("cannot determine home directory for completion install")
-}
-
+#[cfg(unix)]
 fn data_home() -> Result<PathBuf> {
     env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -186,6 +196,7 @@ fn data_home() -> Result<PathBuf> {
         .context("cannot determine data directory for completion install")
 }
 
+#[cfg(unix)]
 fn config_home() -> Result<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)

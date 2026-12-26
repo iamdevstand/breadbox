@@ -134,8 +134,8 @@ impl Format {
     pub(crate) fn supports_host(self) -> bool {
         match self.host {
             Host::Any => true,
-            Host::Linux => std::env::consts::OS == "linux",
-            Host::Windows => std::env::consts::OS == "windows",
+            Host::Linux => cfg!(target_os = "linux"),
+            Host::Windows => cfg!(windows),
         }
     }
 

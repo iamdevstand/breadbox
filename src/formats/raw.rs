@@ -4,9 +4,10 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use crate::formats::{Format, Host};
-#[cfg(unix)]
-use crate::linux::install::set_executable;
 use crate::pipeline::BuildContext;
+use crate::platform::EXE_SUFFIX;
+#[cfg(unix)]
+use crate::platform::set_executable;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -28,9 +29,8 @@ fn build_raw(context: &BuildContext) -> Result<PathBuf> {
     let config = context.config;
     let manifest = &config.manifest;
 
-    let suffix = if cfg!(windows) { ".exe" } else { "" };
     let name = format!(
-        "{}_{}_{}{suffix}",
+        "{}_{}_{}{EXE_SUFFIX}",
         manifest.package_name,
         manifest.version,
         config.arch.as_str()

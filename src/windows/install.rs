@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -570,39 +570,17 @@ fn destination_key(entry: &ResolvedInstallFile) -> (InstallRoot, PathBuf) {
 }
 
 pub(crate) fn normalize_destination(path: &Path, id: &str) -> Result<PathBuf> {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => normalized.push(part),
-            Component::CurDir => {}
-            _ => bail!(
-                "install file '{id}' has invalid Windows destination: {}",
-                path.display()
-            ),
-        }
-    }
-    if normalized.as_os_str().is_empty() {
-        bail!("install file '{id}' has empty destination");
-    }
-    Ok(normalized)
+    let destination = path
+        .to_str()
+        .with_context(|| format!("install file '{id}' destination is not valid UTF-8"))?;
+    super::path::normalize(destination, id)
 }
 
 fn validate_destination(destination: &str, id: &str) -> Result<()> {
     if destination.trim().is_empty() {
         bail!("install file '{id}' has empty destination");
     }
-    let path = PathBuf::from(destination);
-    if path.is_absolute()
-        || path.components().any(|component| {
-            matches!(
-                component,
-                Component::Prefix(_)
-                    | Component::RootDir
-                    | Component::ParentDir
-                    | Component::CurDir
-            )
-        })
-    {
+    if !super::path::is_relative(destination) {
         bail!(
             "install file '{id}' destination must be relative and cannot contain '.' or '..' on Windows"
         );

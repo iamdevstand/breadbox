@@ -634,7 +634,6 @@ mod tests {
             .permissions();
 
         assert_eq!(mode.mode() & 0o777, install::DEFAULT_FILE_MODE);
-        let _ = mode;
     }
 
     #[test]

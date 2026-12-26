@@ -10,6 +10,8 @@ use crate::install::{
     CommonInstallFile, CommonResolvedInstallFile, InstallSourceKind, InstallTarget,
     ValidatedCommonFile, resolve_common_file, validate_common_file,
 };
+use crate::platform;
+pub(crate) use crate::platform::{mode_of, set_executable, set_mode};
 
 pub(crate) static TARGET: InstallTarget = InstallTarget::new("linux", validate_destination);
 
@@ -229,14 +231,10 @@ fn validate_destination(destination: &str, id: &str) -> Result<()> {
     if destination.trim().is_empty() {
         bail!("install file '{id}' has empty destination");
     }
-    let path = PathBuf::from(destination);
-    if !path.is_absolute() {
+    if !destination.starts_with('/') {
         bail!("install file '{id}' destination must be absolute on Linux");
     }
-    if path
-        .components()
-        .any(|component| matches!(component, std::path::Component::ParentDir))
-    {
+    if destination.split('/').any(|segment| segment == "..") {
         bail!("install file '{id}' destination cannot contain '..'");
     }
     Ok(())
@@ -269,7 +267,7 @@ fn warn_special_mode(id: &str, mode: Option<u32>) {
 }
 
 pub(crate) fn default_file_mode(source: &Path) -> u32 {
-    if source_is_executable(source) {
+    if platform::has_executable_bit(source) {
         DEFAULT_EXEC_MODE
     } else {
         DEFAULT_FILE_MODE
@@ -280,24 +278,10 @@ fn recursive_file_mode(base_mode: Option<u32>, source: &Path) -> u32 {
     let Some(base_mode) = base_mode else {
         return default_file_mode(source);
     };
-    if base_mode & 0o111 != 0 || !source_is_executable(source) {
+    if base_mode & 0o111 != 0 || !platform::has_executable_bit(source) {
         return base_mode;
     }
     base_mode | ((base_mode & 0o444) >> 2)
-}
-
-#[cfg(unix)]
-fn source_is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-
-    fs::metadata(path)
-        .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn source_is_executable(_path: &Path) -> bool {
-    false
 }
 
 pub(crate) fn create_dirs(path: &Path) -> Result<()> {
@@ -318,41 +302,31 @@ pub(crate) fn create_dirs(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn set_executable(path: &Path) -> Result<()> {
-    set_mode(path, 0o755)
-}
+#[cfg(test)]
+mod tests {
+    use super::validate_destination;
 
-#[cfg(unix)]
-pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let mut permissions = fs::metadata(path)
-        .with_context(|| format!("cannot read permissions: {}", path.display()))?
-        .permissions();
-    permissions.set_mode(mode);
-    fs::set_permissions(path, permissions)
-        .with_context(|| format!("cannot set permissions: {}", path.display()))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
-    bail!("cannot set file permissions on this platform")
-}
-
-pub(crate) fn mode_of(path: &Path) -> Result<u32> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        Ok(fs::metadata(path)
-            .with_context(|| format!("cannot read permissions: {}", path.display()))?
-            .permissions()
-            .mode()
-            & 0o7777)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(DEFAULT_FILE_MODE)
+    #[test]
+    fn validates_posix_destinations_independently_of_host() {
+        assert!(validate_destination("/usr/bin/demo", "demo").is_ok());
+        assert!(validate_destination("/usr/./bin/demo", "demo").is_ok());
+        assert!(
+            validate_destination("usr/bin/demo", "demo")
+                .unwrap_err()
+                .to_string()
+                .contains("must be absolute on Linux")
+        );
+        assert!(
+            validate_destination("/usr/../bin/demo", "demo")
+                .unwrap_err()
+                .to_string()
+                .contains("cannot contain '..'")
+        );
+        assert!(
+            validate_destination("   ", "demo")
+                .unwrap_err()
+                .to_string()
+                .contains("has empty destination")
+        );
     }
 }

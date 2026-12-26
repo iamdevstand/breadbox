@@ -1,5 +1,3 @@
-use std::path::{Component, Path};
-
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
@@ -206,19 +204,7 @@ fn validate_line(label: &str, value: &str) -> Result<()> {
 }
 
 fn validate_relative_path(id: &str, value: &str) -> Result<()> {
-    let path = Path::new(value);
-    if value.trim().is_empty()
-        || path.is_absolute()
-        || path.components().any(|component| {
-            matches!(
-                component,
-                Component::Prefix(_)
-                    | Component::RootDir
-                    | Component::ParentDir
-                    | Component::CurDir
-            )
-        })
-    {
+    if !super::path::is_relative(value) {
         bail!("install.windows.registry.{id} path must be a relative path without '.' or '..'");
     }
     Ok(())
