@@ -1,6 +1,8 @@
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
+use crate::validation::Validation;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum InstallBase {
@@ -12,46 +14,76 @@ pub(crate) enum InstallBase {
     CommonAppData,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum RegistryRoot {
+    /// `HKEY_CLASSES_ROOT` using the target architecture's view.
     #[serde(alias = "HKCR")]
     Hkcr,
+    /// `HKEY_CLASSES_ROOT` using the 32-bit view.
     #[serde(alias = "HKCR32")]
     Hkcr32,
+    /// `HKEY_CLASSES_ROOT` using the 64-bit view.
     #[serde(alias = "HKCR64")]
     Hkcr64,
+    /// `HKEY_CURRENT_USER` using the target architecture's view.
     #[serde(alias = "HKCU")]
     Hkcu,
+    /// `HKEY_CURRENT_USER` using the 32-bit view.
     #[serde(alias = "HKCU32")]
     Hkcu32,
+    /// `HKEY_CURRENT_USER` using the 64-bit view.
     #[serde(alias = "HKCU64")]
     Hkcu64,
+    /// `HKEY_LOCAL_MACHINE` using the target architecture's view.
     #[serde(alias = "HKLM")]
     Hklm,
+    /// `HKEY_LOCAL_MACHINE` using the 32-bit view.
     #[serde(alias = "HKLM32")]
     Hklm32,
+    /// `HKEY_LOCAL_MACHINE` using the 64-bit view.
     #[serde(alias = "HKLM64")]
     Hklm64,
+    /// Scope-dependent alias: `HKLM` per-machine or `HKCU` per-user. Valid only
+    /// for registry values written by an installer, not for registry searches,
+    /// which require a concrete hive.
     #[default]
     #[serde(alias = "HKA")]
     Hka,
+    /// `HKA` using the 32-bit view.
     #[serde(alias = "HKA32")]
     Hka32,
+    /// `HKA` using the 64-bit view.
     #[serde(alias = "HKA64")]
     Hka64,
+    /// `HKEY_USERS` using the target architecture's view.
     #[serde(alias = "HKU")]
     Hku,
+    /// `HKEY_USERS` using the 32-bit view.
     #[serde(alias = "HKU32")]
     Hku32,
+    /// `HKEY_USERS` using the 64-bit view.
     #[serde(alias = "HKU64")]
     Hku64,
+    /// `HKEY_CURRENT_CONFIG` (active hardware profile alias). Inno supports it.
+    /// WiX/MSI supports neither writing nor searching it.
     #[serde(alias = "HKCC")]
     Hkcc,
+    /// `HKCC` using the 32-bit view.
     #[serde(alias = "HKCC32")]
     Hkcc32,
+    /// `HKCC` using the 64-bit view.
     #[serde(alias = "HKCC64")]
     Hkcc64,
+}
+
+impl RegistryRoot {
+    pub(crate) fn is_64bit(self) -> bool {
+        matches!(
+            self,
+            Self::Hkcr64 | Self::Hkcu64 | Self::Hklm64 | Self::Hka64 | Self::Hku64 | Self::Hkcc64
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -129,6 +161,54 @@ impl RegistryValue {
             .map(str::trim)
             .filter(|value| !value.is_empty())
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub(crate) struct RegistryProbe {
+    pub(crate) root: RegistryRoot,
+    pub(crate) subkey: String,
+    pub(crate) name: String,
+    pub(crate) reject: Option<String>,
+}
+
+pub(crate) fn validate_probe(field: &str, probe: &RegistryProbe) -> Result<()> {
+    let mut validation = Validation::new();
+    match probe.root {
+        RegistryRoot::Hka | RegistryRoot::Hka32 | RegistryRoot::Hka64 => {
+            validation.push(anyhow!(
+                "{field}.root must be a concrete registry root. 'hka' is only valid for install values"
+            ));
+        }
+        RegistryRoot::Hkcc | RegistryRoot::Hkcc32 | RegistryRoot::Hkcc64 => {
+            validation.push(anyhow!(
+                "{field}.root 'hkcc' cannot be used for registry probes. Use a concrete HKCR, HKCU, HKLM, or HKU root"
+            ));
+        }
+        _ => {}
+    }
+    validation.check(validate_probe_text(
+        &format!("{field}.subkey"),
+        &probe.subkey,
+    ));
+    validation.check(validate_probe_text(&format!("{field}.name"), &probe.name));
+    if let Some(reject) = &probe.reject {
+        validation.check(validate_probe_text(&format!("{field}.reject"), reject));
+        if reject.contains('"') {
+            validation.push(anyhow!(
+                "{field}.reject must not contain '\"' because MSI conditions cannot escape quotes"
+            ));
+        }
+    }
+    validation.finish()
+}
+
+fn validate_probe_text(field: &str, value: &str) -> Result<()> {
+    validate_line(field, value)?;
+    if value.trim().is_empty() || value != value.trim() || value.chars().any(char::is_control) {
+        bail!("{field} must not be empty or contain surrounding whitespace or control characters");
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_value(id: &str, value: &RegistryValue) -> Result<()> {
@@ -287,5 +367,57 @@ pub(crate) fn install_marker_subkey(app_name: &str, publisher: Option<&str>) -> 
     match publisher {
         Some(publisher) => format!(r"Software\{publisher}\{app_name}"),
         None => format!(r"Software\{app_name}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_is_64bit() {
+        assert!(RegistryRoot::Hklm64.is_64bit());
+        assert!(!RegistryRoot::Hklm32.is_64bit());
+        assert!(!RegistryRoot::Hklm.is_64bit());
+    }
+
+    #[test]
+    fn validates_probes() {
+        let valid = RegistryProbe {
+            root: RegistryRoot::Hklm32,
+            subkey: "SOFTWARE\\Example".to_string(),
+            name: "pv".to_string(),
+            reject: Some("0.0.0.0".to_string()),
+        };
+        validate_probe("probe", &valid).unwrap();
+
+        for mutated in [
+            RegistryProbe {
+                root: RegistryRoot::Hka,
+                ..valid.clone()
+            },
+            RegistryProbe {
+                root: RegistryRoot::Hkcc,
+                ..valid.clone()
+            },
+            RegistryProbe {
+                root: RegistryRoot::Hkcc64,
+                ..valid.clone()
+            },
+            RegistryProbe {
+                subkey: " ".to_string(),
+                ..valid.clone()
+            },
+            RegistryProbe {
+                name: "pv\n".to_string(),
+                ..valid.clone()
+            },
+            RegistryProbe {
+                reject: Some("0\"0".to_string()),
+                ..valid
+            },
+        ] {
+            assert!(validate_probe("probe", &mutated).is_err());
+        }
     }
 }

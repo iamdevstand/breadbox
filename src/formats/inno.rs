@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::arch::Arch;
 use crate::build_config::BuildConfig;
+use crate::components::runtime_dependencies::RuntimeCheck;
 use crate::config::BreadboxConfig;
 use crate::dependencies::{Dependency, ToolCandidate, preferred_tool_path};
 use crate::formats::{Format, Host};
@@ -208,6 +209,8 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
     let version_info = version_info_version(&config.manifest.version);
     let scope = config.breadbox.windows.install_scope();
     let environment = windows_install::collect_environment(&config.breadbox, &config.formats)?;
+    let runtime_checks =
+        crate::components::windows_runtime_checks(&config.breadbox, &config.formats)?;
     let (default_dir_root, privileges_required, privileges_override) = inno_install_scope(scope);
 
     let mut lines = vec![
@@ -391,7 +394,17 @@ fn setup_script(context: &BuildContext, plan: &InstallPlan) -> Result<String> {
         code.push_str(&environment_code(app_id, scope, &environment));
         code.push('\n');
     }
-    code.push_str(&running_app_code(app_name, &exe_name, &marker_subkey));
+    let runtime_code = runtime_checks_code(&runtime_checks);
+    if !runtime_code.is_empty() {
+        code.push_str(&runtime_code);
+        code.push('\n');
+    }
+    code.push_str(&running_app_code(
+        app_name,
+        &exe_name,
+        &marker_subkey,
+        !runtime_checks.is_empty(),
+    ));
     lines.push(String::new());
     lines.push(code.trim_end().to_string());
 
@@ -509,7 +522,7 @@ fn registry_line(
     let value = registry_value(entry)?;
     let mut line = format!(
         "Root: {}; Subkey: {}; ValueType: {}; ValueName: {}; ValueData: {}",
-        registry_root(entry.root),
+        inno_root(entry.root),
         inno_registry_text(&entry.subkey),
         registry_kind(entry.kind),
         inno_registry_text(entry.name.as_deref().unwrap_or("")),
@@ -548,7 +561,7 @@ fn registry_value(entry: &RegistryValue) -> Result<String> {
     })
 }
 
-fn registry_root(root: RegistryRoot) -> &'static str {
+fn inno_root(root: RegistryRoot) -> &'static str {
     match root {
         RegistryRoot::Hkcr => "HKCR",
         RegistryRoot::Hkcr32 => "HKCR32",
@@ -640,7 +653,63 @@ fn version_info_version(version: &str) -> String {
         .join(".")
 }
 
-fn running_app_code(app_name: &str, exe_name: &str, marker_subkey: &str) -> String {
+fn runtime_checks_code(checks: &[RuntimeCheck]) -> String {
+    if checks.is_empty() {
+        return String::new();
+    }
+    let mut code = String::new();
+    for (index, check) in checks.iter().enumerate() {
+        code.push_str(&format!(
+            "function RuntimePrereq{index}(): Boolean;\nvar\n  RuntimeValue: string;\nbegin\n  Result := False;\n"
+        ));
+        for probe in &check.probes {
+            let root = inno_root(probe.root);
+            let subkey = escape_pascal(&probe.subkey);
+            let name = escape_pascal(&probe.name);
+            let (indent, guard) = if probe.root.is_64bit() {
+                ("    ", "  if IsWin64 then\n")
+            } else {
+                ("  ", "")
+            };
+            let mut condition = format!(
+                "{indent}if RegQueryStringValue({root}, '{subkey}', '{name}', RuntimeValue) and (RuntimeValue <> '')"
+            );
+            if let Some(reject) = &probe.reject {
+                condition.push_str(&format!(
+                    " and (RuntimeValue <> '{}')",
+                    escape_pascal(reject)
+                ));
+            }
+            code.push_str(guard);
+            code.push_str(&condition);
+            code.push_str(&format!(
+                " then\n{indent}begin\n{indent}  Result := True;\n{indent}  Exit;\n{indent}end;\n"
+            ));
+        }
+        code.push_str("end;\n\n");
+    }
+    code.push_str("function CheckRuntimeDependencies(): Boolean;\nbegin\n  Result := True;\n");
+    for (index, check) in checks.iter().enumerate() {
+        code.push_str(&format!(
+            "  if not RuntimePrereq{index}() then\n  begin\n    MsgBox('{}', mbError, MB_OK);\n    Result := False;\n    Exit;\n  end;\n",
+            escape_pascal(&check.message)
+        ));
+    }
+    code.push_str("end;");
+    code
+}
+
+fn running_app_code(
+    app_name: &str,
+    exe_name: &str,
+    marker_subkey: &str,
+    runtime_checks: bool,
+) -> String {
+    let runtime_check_call = if runtime_checks {
+        "  if not CheckRuntimeDependencies() then\n  begin\n    Result := False;\n    Exit;\n  end;\n\n"
+    } else {
+        ""
+    };
     r#"function DifferentFormatInstalledAt(RootKey: Integer; const SubKey: string; out Existing: string): Boolean;
 var
   Value: string;
@@ -707,7 +776,7 @@ begin
     exit;
   end;
 
-  Result := True;
+@RUNTIME_CHECK_CALL@  Result := True;
 end;
 
 function IsAppRunning(): Boolean;
@@ -800,6 +869,7 @@ end;"#
         .replace("@EXE@", &escape_pascal(exe_name))
         .replace("@MARKER_KEY@", &escape_pascal(marker_subkey))
         .replace("@FORMAT@", &escape_pascal("inno"))
+        .replace("@RUNTIME_CHECK_CALL@", runtime_check_call)
         .trim_end()
         .to_string()
 }
@@ -1308,5 +1378,89 @@ mod tests {
         );
         assert!(fixed.contains("if WizardIsComponentSelected('add_to_path') then"));
         assert!(!fixed.contains("IsAdminInstallMode"));
+    }
+
+    #[test]
+    fn inno_root_maps_registry_roots() {
+        assert_eq!(inno_root(RegistryRoot::Hklm32), "HKLM32");
+        assert_eq!(inno_root(RegistryRoot::Hka), "HKA");
+        assert_eq!(inno_root(RegistryRoot::Hkcc64), "HKCC64");
+    }
+
+    #[test]
+    fn runtime_checks_code_renders_webview2_probes_and_rejects() {
+        use crate::windows::registry::RegistryProbe;
+
+        const SUBKEY: &str =
+            r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+        let checks = [RuntimeCheck {
+            message: "Microsoft Edge WebView2 Runtime is required. Please install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703, then run this installer again.".to_string(),
+            probes: [RegistryRoot::Hklm, RegistryRoot::Hklm32, RegistryRoot::Hkcu]
+                .into_iter()
+                .map(|root| RegistryProbe {
+                    root,
+                    subkey: SUBKEY.to_string(),
+                    name: "pv".to_string(),
+                    reject: Some("0.0.0.0".to_string()),
+                })
+                .collect(),
+        }];
+        let code = runtime_checks_code(&checks);
+        assert!(code.contains("function RuntimePrereq0(): Boolean;"));
+        for root in ["HKLM", "HKLM32", "HKCU"] {
+            assert!(code.contains(&format!(
+                r"RegQueryStringValue({root}, '{SUBKEY}', 'pv', RuntimeValue) and (RuntimeValue <> '') and (RuntimeValue <> '0.0.0.0') then"
+            )));
+        }
+        assert!(!code.contains("RuntimePrereq1"));
+        assert!(code.contains("if not RuntimePrereq0() then"));
+        assert!(code.contains("MsgBox('Microsoft Edge WebView2 Runtime is required. Please install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703, then run this installer again.', mbError, MB_OK);"));
+        assert!(runtime_checks_code(&[]).is_empty());
+        assert!(
+            !running_app_code("App", "app.exe", "Software\\App", false)
+                .contains("CheckRuntimeDependencies")
+        );
+        assert!(
+            running_app_code("App", "app.exe", "Software\\App", true)
+                .contains("CheckRuntimeDependencies")
+        );
+
+        let quoted = [RuntimeCheck {
+            message: "Install 'Example'".to_string(),
+            probes: vec![RegistryProbe {
+                root: RegistryRoot::Hklm,
+                subkey: "Software\\Example".to_string(),
+                name: "Version".to_string(),
+                reject: Some("0'0".to_string()),
+            }],
+        }];
+        let code = runtime_checks_code(&quoted);
+        assert!(code.contains("(RuntimeValue <> '0''0')"));
+        assert!(code.contains("MsgBox('Install ''Example''', mbError, MB_OK);"));
+
+        let guarded = [RuntimeCheck {
+            message: "Example".to_string(),
+            probes: vec![
+                RegistryProbe {
+                    root: RegistryRoot::Hklm64,
+                    subkey: "Software\\Example".to_string(),
+                    name: "pv".to_string(),
+                    reject: None,
+                },
+                RegistryProbe {
+                    root: RegistryRoot::Hklm,
+                    subkey: "Software\\Example".to_string(),
+                    name: "pv".to_string(),
+                    reject: None,
+                },
+            ],
+        }];
+        let code = runtime_checks_code(&guarded);
+        assert!(code.contains(
+            "  if IsWin64 then\n    if RegQueryStringValue(HKLM64, 'Software\\Example', 'pv', RuntimeValue) and (RuntimeValue <> '') then\n    begin\n      Result := True;\n      Exit;\n    end;\n"
+        ));
+        assert!(code.contains(
+            "  if RegQueryStringValue(HKLM, 'Software\\Example', 'pv', RuntimeValue) and (RuntimeValue <> '') then\n  begin\n    Result := True;\n    Exit;\n  end;\n"
+        ));
     }
 }

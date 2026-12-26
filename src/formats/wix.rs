@@ -9,6 +9,7 @@ use serde::Deserialize;
 use crate::arch::Arch;
 use crate::build_config::BuildConfig;
 use crate::cargo_manifest::CargoManifest;
+use crate::components::runtime_dependencies::RuntimeCheck;
 use crate::config::BreadboxConfig;
 use crate::dependencies::{Dependency, ToolCandidate, preferred_tool_path};
 use crate::formats::{Format, Host};
@@ -419,6 +420,10 @@ fn package_wxs(
         "    <Launch Condition=\"Installed OR WIX_UPGRADE_DETECTED OR NOT OTHER_INSTALL_FORMAT OR OTHER_INSTALL_FORMAT ~= &quot;wix&quot;\" ",
     );
     xml.push_str("Message=\"A different installer format for [ProductName] is already installed. Please uninstall it before installing this version.\" />\n\n");
+    xml.push_str(&runtime_checks_xml(
+        config.arch,
+        &crate::components::windows_runtime_checks(&config.breadbox, &config.formats)?,
+    )?);
 
     // Files
     xml.push_str(&file_components_xml(
@@ -674,6 +679,17 @@ fn registry_bitness_attr(arch: Arch, root: RegistryRoot) -> Result<&'static str>
             }
         }
         _ => Ok(bitness_attr(arch)),
+    }
+}
+
+fn wix_root(root: RegistryRoot) -> &'static str {
+    match root {
+        RegistryRoot::Hkcr | RegistryRoot::Hkcr32 | RegistryRoot::Hkcr64 => "HKCR",
+        RegistryRoot::Hkcu | RegistryRoot::Hkcu32 | RegistryRoot::Hkcu64 => "HKCU",
+        RegistryRoot::Hklm | RegistryRoot::Hklm32 | RegistryRoot::Hklm64 => "HKLM",
+        RegistryRoot::Hka | RegistryRoot::Hka32 | RegistryRoot::Hka64 => "HKMU",
+        RegistryRoot::Hku | RegistryRoot::Hku32 | RegistryRoot::Hku64 => "HKU",
+        RegistryRoot::Hkcc | RegistryRoot::Hkcc32 | RegistryRoot::Hkcc64 => "HKCC",
     }
 }
 
@@ -1306,17 +1322,6 @@ fn registry_value_xml(entry: &RegistryValue, key_path: bool) -> Result<String> {
     Ok(out)
 }
 
-fn wix_root(root: RegistryRoot) -> &'static str {
-    match root {
-        RegistryRoot::Hkcr | RegistryRoot::Hkcr32 | RegistryRoot::Hkcr64 => "HKCR",
-        RegistryRoot::Hkcu | RegistryRoot::Hkcu32 | RegistryRoot::Hkcu64 => "HKCU",
-        RegistryRoot::Hklm | RegistryRoot::Hklm32 | RegistryRoot::Hklm64 => "HKLM",
-        RegistryRoot::Hka | RegistryRoot::Hka32 | RegistryRoot::Hka64 => "HKMU",
-        RegistryRoot::Hku | RegistryRoot::Hku32 | RegistryRoot::Hku64 => "HKU",
-        RegistryRoot::Hkcc | RegistryRoot::Hkcc32 | RegistryRoot::Hkcc64 => "HKCC",
-    }
-}
-
 fn wix_registry_value(entry: &RegistryValue) -> Result<(&'static str, String)> {
     Ok(match &entry.value {
         RegistryValueData::Text(text) => match entry.kind {
@@ -1398,6 +1403,33 @@ fn marker_search_xml(marker_subkey: &str) -> Result<String> {
         xml_attr(marker_subkey)
     ));
     out.push_str("    </Property>\n");
+    Ok(out)
+}
+
+fn runtime_checks_xml(arch: Arch, checks: &[RuntimeCheck]) -> Result<String> {
+    let mut out = String::new();
+    for (index, check) in checks.iter().enumerate() {
+        let mut conditions = Vec::new();
+        for (probe_index, probe) in check.probes.iter().enumerate() {
+            let property = format!("BREADBOX_RT_{index}_{probe_index}");
+            let bitness = registry_bitness_attr(arch, probe.root)?;
+            conditions.push(match &probe.reject {
+                Some(reject) => format!("({property} AND {property} <> \"{reject}\")"),
+                None => property.clone(),
+            });
+            out.push_str(&format!(
+                "    <Property Id=\"{property}\">\n      <RegistrySearch Id=\"Search{property}\" Root=\"{}\" Key=\"{}\" Name=\"{}\" Type=\"raw\" Bitness=\"{bitness}\" />\n    </Property>\n",
+                wix_root(probe.root),
+                xml_attr(&probe.subkey),
+                xml_attr(&probe.name),
+            ));
+        }
+        out.push_str(&format!(
+            "    <Launch Condition=\"{}\" Message=\"{}\" />\n",
+            xml_attr(&format!("Installed OR {}", conditions.join(" OR "))),
+            xml_attr(&escape_msi_formatted(&check.message))
+        ));
+    }
     Ok(out)
 }
 
@@ -1894,5 +1926,104 @@ mod tests {
         assert!(main.contains("Directory=\"APPLICATIONFOLDER\""));
         assert!(main.contains("RegistryValue Root=\"HKCU\""));
         assert!(!main.contains("Guid=\"*\""));
+    }
+
+    #[test]
+    fn wix_root_and_bitness_map_registry_roots() {
+        assert_eq!(wix_root(RegistryRoot::Hklm32), "HKLM");
+        assert_eq!(wix_root(RegistryRoot::Hka), "HKMU");
+        assert_eq!(
+            registry_bitness_attr(Arch::X86_64, RegistryRoot::Hklm32).unwrap(),
+            "always32"
+        );
+        assert_eq!(
+            registry_bitness_attr(Arch::X86_64, RegistryRoot::Hklm).unwrap(),
+            "always64"
+        );
+        assert_eq!(
+            registry_bitness_attr(Arch::X86, RegistryRoot::Hkcu).unwrap(),
+            "always32"
+        );
+        assert!(registry_bitness_attr(Arch::X86, RegistryRoot::Hklm64).is_err());
+    }
+
+    #[test]
+    fn runtime_checks_xml_renders_webview2_searches_and_launch_conditions() {
+        use crate::windows::registry::RegistryProbe;
+
+        const SUBKEY: &str =
+            r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+        let checks = [RuntimeCheck {
+            message: "Microsoft Edge WebView2 Runtime is required. Please install it first, then run this installer again.".to_string(),
+            probes: [RegistryRoot::Hklm, RegistryRoot::Hklm32, RegistryRoot::Hkcu]
+                .into_iter()
+                .map(|root| RegistryProbe {
+                    root,
+                    subkey: SUBKEY.to_string(),
+                    name: "pv".to_string(),
+                    reject: Some("0.0.0.0".to_string()),
+                })
+                .collect(),
+        }];
+        let xml = runtime_checks_xml(Arch::X86_64, &checks).unwrap();
+        for (index, (root, bitness)) in [
+            ("HKLM", "always64"),
+            ("HKLM", "always32"),
+            ("HKCU", "always64"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(xml.contains(&format!(
+                "<Property Id=\"BREADBOX_RT_0_{index}\">\n      <RegistrySearch Id=\"SearchBREADBOX_RT_0_{index}\" Root=\"{root}\" Key=\"{SUBKEY}\" Name=\"pv\" Type=\"raw\" Bitness=\"{bitness}\" />"
+            )));
+        }
+        assert!(xml.contains(
+            "Condition=\"Installed OR (BREADBOX_RT_0_0 AND BREADBOX_RT_0_0 &lt;&gt; &quot;0.0.0.0&quot;) OR (BREADBOX_RT_0_1 AND BREADBOX_RT_0_1 &lt;&gt; &quot;0.0.0.0&quot;) OR (BREADBOX_RT_0_2 AND BREADBOX_RT_0_2 &lt;&gt; &quot;0.0.0.0&quot;)\""
+        ));
+        assert!(
+            xml.contains(
+                "Message=\"Microsoft Edge WebView2 Runtime is required. Please install it first, then run this installer again.\""
+            )
+        );
+        assert!(runtime_checks_xml(Arch::X86_64, &[]).unwrap().is_empty());
+
+        let x86 = runtime_checks_xml(Arch::X86, &checks).unwrap();
+        assert!(x86.contains("Bitness=\"always32\""));
+        assert!(!x86.contains("Bitness=\"always64\""));
+
+        let bad = [RuntimeCheck {
+            message: "Example".to_string(),
+            probes: vec![RegistryProbe {
+                root: RegistryRoot::Hklm64,
+                subkey: "Software\\Example".to_string(),
+                name: "pv".to_string(),
+                reject: None,
+            }],
+        }];
+        assert!(runtime_checks_xml(Arch::X86, &bad).is_err());
+        assert!(runtime_checks_xml(Arch::X86_64, &bad).is_ok());
+
+        let formatted = [RuntimeCheck {
+            message: "Install [ProductName] from https://example.com/%20download".to_string(),
+            probes: vec![RegistryProbe {
+                root: RegistryRoot::Hklm,
+                subkey: "Software\\Example".to_string(),
+                name: "Version".to_string(),
+                reject: Some("0.0.0.0".to_string()),
+            }],
+        }];
+        let xml = runtime_checks_xml(Arch::X86_64, &formatted).unwrap();
+        assert!(xml.contains(
+            "Message=\"Install [\\[]ProductName[\\]] from https://example.com/%20download\""
+        ));
+    }
+
+    #[test]
+    fn msi_formatted_preserves_literal_percent() {
+        assert_eq!(
+            escape_msi_formatted("https://example.com/%20download [PROP]"),
+            "https://example.com/%20download [\\[]PROP[\\]]"
+        );
     }
 }

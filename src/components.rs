@@ -2,6 +2,7 @@ mod add_to_path;
 mod browser_registration;
 mod completions;
 mod license;
+pub(crate) mod runtime_dependencies;
 mod third_party_licenses;
 
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ use serde::Deserialize;
 
 use crate::build_config::BuildConfig;
 use crate::cancel;
+use crate::components::runtime_dependencies::RuntimeCheck;
 use crate::config::BreadboxConfig;
 use crate::formats::Format;
 use crate::linux::desktop::DesktopEntries;
@@ -32,6 +34,7 @@ static COMPONENTS: &[Component] = &[
     third_party_licenses::SPEC,
     completions::SPEC,
     add_to_path::SPEC,
+    runtime_dependencies::SPEC,
 ];
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -42,6 +45,7 @@ pub(crate) struct ComponentsConfig {
     pub(crate) third_party_licenses: Option<third_party_licenses::Config>,
     pub(crate) completions: Option<completions::Config>,
     pub(crate) add_to_path: Option<add_to_path::Config>,
+    pub(crate) runtime_dependencies: Option<runtime_dependencies::Config>,
 }
 
 type ValidateFn = fn(&BreadboxConfig, &Path, &[Format]) -> Result<()>;
@@ -53,6 +57,7 @@ type WindowsEnvironmentFn =
     fn(&BreadboxConfig, &[Format]) -> Result<Vec<ComponentEnvironmentEntry>>;
 type DesktopEntriesFn = fn(&BuildContext, &mut DesktopEntries) -> Result<()>;
 type WindowsFeaturesFn = fn(&BreadboxConfig, &[Format]) -> Result<BTreeMap<String, WindowsFeature>>;
+type WindowsRuntimeChecksFn = fn(&BreadboxConfig, &[Format]) -> Result<Vec<RuntimeCheck>>;
 
 #[derive(Clone, Copy)]
 enum FormatSupport {
@@ -82,6 +87,7 @@ struct Component {
     windows_features: Option<WindowsFeaturesFn>,
     windows_environment: Option<WindowsEnvironmentFn>,
     desktop_entries: Option<DesktopEntriesFn>,
+    windows_runtime_checks: Option<WindowsRuntimeChecksFn>,
 }
 
 impl Component {
@@ -100,6 +106,7 @@ impl Component {
         windows_registry: None,
         windows_features: None,
         windows_environment: None,
+        windows_runtime_checks: None,
         desktop_entries: None,
     };
 
@@ -229,6 +236,19 @@ pub(crate) fn windows_environment(
         environment::validate_entry(&entry.id, &entry.entry)?;
     }
     Ok(entries)
+}
+
+pub(crate) fn windows_runtime_checks(
+    config: &BreadboxConfig,
+    formats: &[Format],
+) -> Result<Vec<RuntimeCheck>> {
+    let mut checks = Vec::new();
+    for component in enabled_components(&config.components, formats) {
+        if let Some(runtime_checks) = component.windows_runtime_checks {
+            checks.extend(runtime_checks(config, formats)?);
+        }
+    }
+    Ok(checks)
 }
 
 pub(crate) fn desktop_entries(context: &BuildContext, entries: &mut DesktopEntries) -> Result<()> {
