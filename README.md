@@ -6,7 +6,7 @@ A Rust build system for desktop applications.
 
 ## Documentation
 
-The [Breadbox Manual](https://breadbox.iamdevstand.com/) covers the CLI, config format and supported formats.
+The [Breadbox Manual](https://breadbox.iamdevstand.com/) covers installation details, the CLI, configuration and formats.
 
 ## Install
 
@@ -14,49 +14,19 @@ The [Breadbox Manual](https://breadbox.iamdevstand.com/) covers the CLI, config 
 cargo install breadbox --version 0.0.1-alpha.3 --locked
 ```
 
-Check that it is on your PATH:
-
 ```sh
 breadbox --version
 ```
 
-If you want to try the most recent changes you can also install directly from git.
+To install the latest changes from git:
 
 ```sh
-cargo install --locked --git "https://github.com/iamdevstand/breadbox"
+cargo install --locked --git https://github.com/iamdevstand/breadbox
 ```
-
-## Shell completions
-
-Install completions for your shell into the standard user directory:
-
-```sh
-breadbox completions bash --install
-```
-
-`--install` supports Bash, Zsh and Fish on Unix, and PowerShell on Windows:
-
-- Bash: `$XDG_DATA_HOME/bash-completion/completions/breadbox` or `~/.local/share/bash-completion/completions/breadbox`
-- Zsh: `$XDG_DATA_HOME/zsh/site-functions/_breadbox` or `~/.local/share/zsh/site-functions/_breadbox`
-- Fish: `$XDG_CONFIG_HOME/fish/completions/breadbox.fish` or `~/.config/fish/completions/breadbox.fish`
-- Windows PowerShell: `%USERPROFILE%\Documents\PowerShell\completions\breadbox.ps1`
-
-Fish loads the installed file automatically. Bash needs `bash-completion` enabled. Zsh prints the
-`fpath` line to add to `~/.zshrc` before `compinit`. Windows PowerShell prints the `$PROFILE`
-dot-source line to add to your profile. Bash, Zsh and Fish on Windows require `--path`.
-
-Use `--dry-run` to show the target, `--force` to overwrite, and `--path` to choose a custom location:
-
-```sh
-breadbox completions zsh --install --path ~/.zfunc/_breadbox
-```
-
-Without `--install`, the script is printed to stdout for manual installation. Elvish also supports
-stdout; use `--path` with `--install` for a custom location.
 
 ## Quick start
 
-In an existing Rust project:
+Run these commands in an existing Rust project:
 
 ```sh
 breadbox init
@@ -64,8 +34,11 @@ breadbox doctor --format raw
 breadbox build --format raw
 ```
 
-`breadbox init` reads `Cargo.toml` and writes a starter `breadbox.toml` using manifest interpolation. It fills package metadata when Cargo provides it and lists missing Cargo fields in comments. Existing configs are left unchanged. Use `--force-config` to replace one. `breadbox build --format raw` writes a binary-only artifact to `dist/` by default.
+`breadbox init` creates a starter `breadbox.toml` from `Cargo.toml`. `breadbox build --format raw` writes a binary artifact to `dist/`.
 
-`breadbox build` passes `--locked` to Cargo by default. Use `--no-locked` when the build needs to update `Cargo.lock`, for example after changing dependencies.
+`breadbox build` passes `--locked` to Cargo by default. Use `--no-locked` when `Cargo.lock` needs to be updated.
 
-`--format` is required for `build` and `doctor`. It accepts one or more comma-separated formats. Run `breadbox build --help` and `breadbox init --help` for all options.
+For shell completions and format-specific setup, see the [manual](https://breadbox.iamdevstand.com/).
+
+## License
+MIT License - see [LICENSE](LICENSE) for full details.
