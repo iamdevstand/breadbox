@@ -102,11 +102,10 @@ pub(crate) const SPEC: Format = Format {
     description: "Build a Linux AppImage bundle",
     host: Host::Linux,
     install_targets: &[install::TARGET],
-    validate_manifest: None,
     validate_config: Some(validate_config),
     build: build_appimage,
     dependencies: &[WGET, SHA256SUM],
-    config_dependencies: None,
+    ..Format::DEFAULT
 };
 
 fn validate_config(config: &BreadboxConfig, root: &Path) -> Result<()> {

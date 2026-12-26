@@ -19,14 +19,9 @@ pub(super) const SPEC: Component = Component {
     name: "browser-registration",
     enabled,
     format_support: FormatSupport::AnyPackage,
-    validate: None,
-    prepare: None,
-    stage_linux: None,
-    windows_files: None,
     windows_registry: Some(windows_registry),
-    windows_features: None,
-    windows_environment: None,
     desktop_entries: Some(desktop_entries),
+    ..Component::DEFAULT
 };
 
 fn enabled(components: &ComponentsConfig) -> bool {

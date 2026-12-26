@@ -162,7 +162,7 @@ pub(crate) const SPEC: Format = Format {
     validate_config: Some(validate_config),
     build: build_wix,
     dependencies: &[WIX, WIX_UI_EXTENSION],
-    config_dependencies: None,
+    ..Format::DEFAULT
 };
 
 fn validate_manifest(manifest: &CargoManifest) -> Result<()> {

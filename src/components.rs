@@ -85,6 +85,24 @@ struct Component {
 }
 
 impl Component {
+    // Base for `..Component::DEFAULT` in const SPEC literals: omitted hooks stay None,
+    // so adding a hook only touches the component that implements it. This must be a
+    // const because Default::default() cannot be called in const context. The placeholder
+    // name/enabled values must never be used by real specs.
+    const DEFAULT: Self = Self {
+        name: "",
+        enabled: |_| false,
+        format_support: FormatSupport::AnyPackage,
+        validate: None,
+        prepare: None,
+        stage_linux: None,
+        windows_files: None,
+        windows_registry: None,
+        windows_features: None,
+        windows_environment: None,
+        desktop_entries: None,
+    };
+
     fn temp(&self, temp: &Path) -> PathBuf {
         assert!(
             self.prepare.is_some(),

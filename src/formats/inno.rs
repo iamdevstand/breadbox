@@ -87,11 +87,10 @@ pub(crate) const SPEC: Format = Format {
     description: "Build an Inno Setup installer",
     host: Host::Windows,
     install_targets: &[windows_install::TARGET],
-    validate_manifest: None,
     validate_config: Some(validate_config),
     build: build_inno,
     dependencies: &[ISCC],
-    config_dependencies: None,
+    ..Format::DEFAULT
 };
 
 struct InstallPlan {

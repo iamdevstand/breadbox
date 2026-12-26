@@ -131,6 +131,22 @@ pub(crate) struct Format {
 }
 
 impl Format {
+    // Base for `..Format::DEFAULT` in const SPEC literals: omitted fields keep their
+    // empty/default values, so adding a hook only touches the format that uses it.
+    // This must be a const because Default::default() cannot be called in const
+    // context. The placeholder name/build values must never be used by real specs.
+    const DEFAULT: Self = Self {
+        name: "",
+        description: "",
+        host: Host::Any,
+        install_targets: &[],
+        validate_manifest: None,
+        validate_config: None,
+        build: |_| bail!("format has no build function"),
+        dependencies: &[],
+        config_dependencies: None,
+    };
+
     pub(crate) fn supports_host(self) -> bool {
         match self.host {
             Host::Any => true,

@@ -50,14 +50,9 @@ pub(super) const SPEC: Component = Component {
     name: "add_to_path",
     enabled,
     format_support: FormatSupport::WindowsPackage,
-    validate: None,
-    prepare: None,
-    stage_linux: None,
-    windows_files: None,
-    windows_registry: None,
     windows_features: Some(windows_features),
     windows_environment: Some(windows_environment),
-    desktop_entries: None,
+    ..Component::DEFAULT
 };
 
 fn enabled(components: &ComponentsConfig) -> bool {

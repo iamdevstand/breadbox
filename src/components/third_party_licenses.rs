@@ -76,10 +76,7 @@ pub(super) const SPEC: Component = Component {
     prepare: Some(prepare),
     stage_linux: Some(stage_linux),
     windows_files: Some(windows_files),
-    windows_registry: None,
-    windows_features: None,
-    windows_environment: None,
-    desktop_entries: None,
+    ..Component::DEFAULT
 };
 
 fn enabled(components: &ComponentsConfig) -> bool {

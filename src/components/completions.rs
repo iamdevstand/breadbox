@@ -34,13 +34,10 @@ pub(super) const SPEC: Component = Component {
     enabled,
     format_support: FormatSupport::AnyPackage,
     validate: Some(validate),
-    prepare: None,
     stage_linux: Some(stage_linux),
     windows_files: Some(windows_files),
-    windows_registry: None,
     windows_features: Some(windows_features),
-    windows_environment: None,
-    desktop_entries: None,
+    ..Component::DEFAULT
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

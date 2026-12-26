@@ -17,12 +17,8 @@ pub(crate) const SPEC: Format = Format {
     name: "raw",
     description: "Build the binary without packaging",
     host: Host::Any,
-    install_targets: &[],
-    validate_manifest: None,
-    validate_config: None,
     build: build_raw,
-    dependencies: &[],
-    config_dependencies: None,
+    ..Format::DEFAULT
 };
 
 fn build_raw(context: &BuildContext) -> Result<PathBuf> {
