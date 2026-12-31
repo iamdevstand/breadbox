@@ -209,7 +209,9 @@ fn render_scaffold(package: &CargoPackage) -> String {
         output.push_str("# Cargo.toml is missing package.authors\n");
     }
 
-    output.push_str("\n[linux]\nidentifier = \"${manifest:package-name}\"\n# epoch = 1\n");
+    output.push_str(
+        "\n[build]\nprofile = \"release\"\nout-dir = \"dist\"\n\n[linux]\nidentifier = \"${manifest:package-name}\"\n# epoch = 1\n",
+    );
     output
 }
 
@@ -255,6 +257,15 @@ mod tests {
         assert!(scaffold.contains("identifier = \"${manifest:package-name}\""));
         assert!(scaffold.contains("# epoch = 1"));
         assert!(!scaffold.contains("license"));
+    }
+
+    #[test]
+    fn scaffold_includes_build_defaults() {
+        let scaffold = render_scaffold(&package());
+
+        assert!(scaffold.contains("[build]"));
+        assert!(scaffold.contains("profile = \"release\""));
+        assert!(scaffold.contains("out-dir = \"dist\""));
     }
 
     #[test]

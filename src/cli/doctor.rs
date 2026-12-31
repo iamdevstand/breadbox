@@ -29,7 +29,7 @@ impl DoctorArgs {
                 dependencies::CARGO_MESSAGE
             );
         }
-        let snapshot = ProjectSnapshot::resolve_with_paths(resolved_paths, "release", None)?;
+        let snapshot = ProjectSnapshot::resolve_with_paths(resolved_paths)?;
         let config = snapshot.breadbox_config()?;
 
         config.formats.ensure_allowed(&selected_formats)?;

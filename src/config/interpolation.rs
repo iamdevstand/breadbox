@@ -3,7 +3,9 @@
 //! Supported namespaces:
 //! - `config:` reads values from the current config (excluding `variables`).
 //! - `manifest:` reads Cargo manifest-derived values.
-//! - `build:` reads resolved build values (profile, arch, paths).
+//! - `build:` reads resolved build values (profile, arch, paths). While resolving
+//!   `[build]` settings (`profile`, `out-dir`), `manifest:` and `build:` tokens
+//!   are unavailable. Only `var:` and `config:` tokens work there.
 //! - `var:` reads from top-level `[variables]`.
 //!
 //! Whole-string tokens preserve typed TOML values. Embedded tokens stringify.
@@ -63,6 +65,7 @@ impl<'a> Token<'a> {
 struct ExpansionContext<'a> {
     raw: toml::Value,
     snapshot: Option<&'a ProjectSnapshot>,
+    bootstrap: bool,
 }
 
 /// Expands interpolation tokens in-place and removes the `[variables]` table.
@@ -75,10 +78,30 @@ pub(crate) fn expand(
     let context = ExpansionContext {
         raw: root.clone(),
         snapshot,
+        bootstrap: false,
     };
     remove_variables(root);
     let mut visiting = Vec::new();
     expand_value(root, root_label, &context, &mut visiting)
+}
+
+/// Expands `[build]` values before project metadata is available.
+///
+/// Only `var:` and `config:` tokens can be used here. Tokens depending on
+/// config-derived build values would be circular.
+pub(crate) fn expand_build_settings(
+    value: &mut toml::Value,
+    raw: &toml::Value,
+    path: &str,
+) -> Result<()> {
+    validate_variables(raw)?;
+    let context = ExpansionContext {
+        raw: raw.clone(),
+        snapshot: None,
+        bootstrap: true,
+    };
+    let mut visiting = Vec::new();
+    expand_value(value, path, &context, &mut visiting)
 }
 
 fn remove_variables(root: &mut toml::Value) {
@@ -370,6 +393,9 @@ fn resolve_manifest(key: &str, context: &ExpansionContext) -> Result<toml::Value
 }
 
 fn resolve_build(key: &str, context: &ExpansionContext) -> Result<toml::Value> {
+    if context.bootstrap && matches!(key, "profile" | "out-dir" | "binary-path") {
+        bail!("build:{key} cannot be used while resolving [build] settings");
+    }
     let snapshot = snapshot(context)?;
     let value = match key {
         "arch" => snapshot.arch.as_str().to_string(),
@@ -1075,6 +1101,75 @@ mixed = "${manifest:version} $${manifest:version} $$${manifest:version}"
     fn escaped_unterminated_token_is_literal() {
         let root = expand_toml("value = \"$${manifest:version\"", Some(&test::snapshot())).unwrap();
         assert_eq!(get(&root, &["value"]), &string("${manifest:version"));
+    }
+
+    #[test]
+    fn build_settings_bootstrap_expands_variables() {
+        let raw = parse(
+            r#"
+[variables]
+prof = "dev"
+
+[build]
+profile = "${var:prof}"
+out-dir = "out/${var:prof}"
+"#,
+        );
+        let mut build = raw.get("build").unwrap().clone();
+
+        expand_build_settings(&mut build, &raw, "breadbox.toml").unwrap();
+
+        assert_eq!(get(&build, &["profile"]), &string("dev"));
+        assert_eq!(get(&build, &["out-dir"]), &string("out/dev"));
+    }
+
+    #[test]
+    fn build_settings_bootstrap_rejects_config_derived_tokens() {
+        let raw = parse("[build]\nprofile = \"${build:profile}\"\n");
+        let mut build = raw.get("build").unwrap().clone();
+
+        let error = format!(
+            "{:#}",
+            expand_build_settings(&mut build, &raw, "breadbox.toml").unwrap_err()
+        );
+
+        assert!(error.contains("cannot be used while resolving [build] settings"));
+    }
+
+    #[test]
+    fn build_settings_bootstrap_rejects_snapshot_dependent_tokens() {
+        let raw = parse("[build]\nprofile = \"${build:arch}\"\n");
+        let mut build = raw.get("build").unwrap().clone();
+
+        let error = format!(
+            "{:#}",
+            expand_build_settings(&mut build, &raw, "breadbox.toml").unwrap_err()
+        );
+
+        assert!(error.contains("interpolation requires project metadata"));
+    }
+
+    #[test]
+    fn build_tokens_resolve_against_snapshot() {
+        let root = expand_toml(
+            r#"
+[values]
+profile = "${build:profile}"
+out-dir = "${build:out-dir}"
+binary-path = "${build:binary-path}"
+arch = "${build:arch}"
+"#,
+            Some(&test::snapshot()),
+        )
+        .unwrap();
+
+        assert_eq!(get(&root, &["values", "profile"]), &string("release"));
+        assert_eq!(get(&root, &["values", "out-dir"]), &string("/project/dist"));
+        assert_eq!(
+            get(&root, &["values", "binary-path"]),
+            &string("/project/target/release/demo")
+        );
+        assert_eq!(get(&root, &["values", "arch"]), &string("x86_64"));
     }
 
     #[test]

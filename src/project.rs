@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
 use crate::cli::PathArgs;
-use crate::config::BreadboxConfig;
+use crate::config::{BreadboxConfig, ConfigDocument};
 use crate::dependencies;
 use crate::platform::EXE_SUFFIX;
 
@@ -45,7 +45,7 @@ fn resolve_config_path(project_root: &Path, config_path: Option<&Path>) -> Resul
     );
     if !path.is_file() {
         let hint = if config_path.is_some() {
-            "pass an existing --config <PATH>"
+            "check the path passed to --config"
         } else {
             "run `breadbox init` to create one (or pass --config <PATH>)"
         };
@@ -120,55 +120,49 @@ pub(crate) struct ProjectSnapshot {
 
 impl ProjectSnapshot {
     /// Resolves paths and metadata and checks that Cargo is available.
-    pub(crate) fn load(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<Self> {
+    pub(crate) fn load(paths: &PathArgs) -> Result<Self> {
         let paths = ResolvedPaths::resolve(paths)?;
-        Self::load_with_paths(paths, profile, out_dir)
+        Self::load_with_paths(paths)
     }
 
     /// Like [`Self::load`], but uses already-resolved paths.
-    pub(crate) fn load_with_paths(
-        paths: ResolvedPaths,
-        profile: &str,
-        out_dir: Option<&Path>,
-    ) -> Result<Self> {
+    pub(crate) fn load_with_paths(paths: ResolvedPaths) -> Result<Self> {
         dependencies::require(&paths.project_root, &[dependencies::CARGO])?;
-        Self::resolve_with_paths(paths, profile, out_dir)
+        Self::resolve_with_paths(paths)
     }
 
-    /// Resolves manifest/arch/output/binary-path metadata from paths.
-    pub(crate) fn resolve_with_paths(
-        paths: ResolvedPaths,
-        profile: &str,
-        out_dir: Option<&Path>,
-    ) -> Result<Self> {
+    /// Resolves `[build]` settings, then manifest/arch/output/binary-path metadata.
+    pub(crate) fn resolve_with_paths(paths: ResolvedPaths) -> Result<Self> {
+        let document = ConfigDocument::load(&paths.config_path)?;
+        let settings = document.build_settings()?.resolve()?;
         let manifest = CargoManifest::load(&paths.manifest_path)?;
         let arch = Arch::detect()?;
-        let out_dir = resolve_out_dir(&paths.project_root, out_dir);
-        let binary_path =
-            resolve_binary_path(&manifest.target_directory, profile, &manifest.binary_name);
+        let out_dir = resolve_path(&paths.project_root, &settings.out_dir);
+        let binary_path = resolve_binary_path(
+            &manifest.target_directory,
+            &settings.profile,
+            &manifest.binary_name,
+        );
         Ok(Self {
             paths,
             manifest,
             arch,
             out_dir,
-            profile: profile.to_string(),
+            profile: settings.profile,
             binary_path,
         })
     }
 
     /// Loads the resolved config file using this snapshot for interpolation.
     pub(crate) fn breadbox_config(&self) -> Result<BreadboxConfig> {
-        BreadboxConfig::load(&self.paths.config_path, self)
+        let mut document = ConfigDocument::load(&self.paths.config_path)?;
+        BreadboxConfig::load(&mut document, self)
     }
 
     /// Path to the built application binary for the resolved profile.
     pub(crate) fn binary_path(&self) -> &Path {
         &self.binary_path
     }
-}
-
-fn resolve_out_dir(project_root: &Path, out_dir: Option<&Path>) -> PathBuf {
-    resolve_path(project_root, out_dir.unwrap_or(Path::new("dist")))
 }
 
 fn resolve_binary_path(target_dir: &Path, profile: &str, binary_name: &str) -> PathBuf {
@@ -210,7 +204,7 @@ mod tests {
             .to_string();
 
         assert!(error.contains("breadbox config not found"));
-        assert!(error.contains("--config <PATH>"));
+        assert!(error.contains("check the path passed to --config"));
         assert!(!error.contains("breadbox init"));
     }
 

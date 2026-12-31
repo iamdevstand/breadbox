@@ -4,6 +4,7 @@
 //! interpolation tokens against project/build metadata, then deserialize into
 //! [`BreadboxConfig`] with strict field checking.
 
+mod build;
 mod document;
 mod interpolation;
 
@@ -12,6 +13,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
+pub(crate) use build::BuildSettings;
 pub(crate) use document::ConfigDocument;
 
 use crate::clippy_gate::ClippyConfig;
@@ -37,6 +39,7 @@ pub struct BreadboxConfig {
     homepage: Option<String>,
     license_name: Option<String>,
     publisher: Option<String>,
+    pub build: BuildSettings,
     pub components: ComponentsConfig,
     pub linux: LinuxConfig,
     pub windows: WindowsConfig,
@@ -51,10 +54,10 @@ impl BreadboxConfig {
     ///
     /// Interpolation happens before deserialization so typed values (ints/bools/
     /// arrays/tables) can be produced by whole-string tokens.
-    pub fn load(path: &Path, snapshot: &ProjectSnapshot) -> Result<Self> {
-        let mut document = ConfigDocument::load(path)?;
+    pub fn load(document: &mut ConfigDocument, snapshot: &ProjectSnapshot) -> Result<Self> {
         document.interpolate(snapshot)?;
         let config: Self = document.deserialize()?;
+        config.build.validate()?;
         config.install.validate()?;
         config.formats.validate()?;
         Ok(config)
@@ -126,4 +129,23 @@ fn validate_single_line(name: &str, value: Option<&str>) -> Result<()> {
         bail!("{name} must not contain newlines");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_section_deserializes() {
+        let config: BreadboxConfig =
+            toml::from_str("[build]\nprofile = \"dev\"\nout-dir = \"artifacts\"\n").unwrap();
+
+        assert_eq!(
+            config.build.resolve().unwrap(),
+            crate::config::build::ResolvedBuildSettings {
+                profile: "dev".into(),
+                out_dir: "artifacts".into(),
+            }
+        );
+    }
 }

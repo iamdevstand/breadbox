@@ -1,13 +1,7 @@
-use std::path::Path;
-
 use anyhow::Result;
 use clap::Args as ClapArgs;
 
-use crate::{
-    cli::{OutputArgs, PathArgs},
-    output,
-    project::ProjectSnapshot,
-};
+use crate::{cli::PathArgs, output, project::ProjectSnapshot};
 
 const INFO_LABEL_WIDTH: usize = 17;
 
@@ -15,67 +9,56 @@ const INFO_LABEL_WIDTH: usize = 17;
 pub struct InfoArgs {
     #[command(flatten)]
     pub paths: PathArgs,
-
-    #[command(flatten)]
-    pub output: OutputArgs,
 }
 
 impl InfoArgs {
     pub(super) fn run(&self) -> Result<()> {
-        run(
-            &self.paths,
-            &self.output.profile,
-            self.output.out_dir.as_deref(),
-        )
+        let snapshot = ProjectSnapshot::load(&self.paths)?;
+        let config = snapshot.breadbox_config()?;
+
+        output::info_header();
+
+        output::section("App");
+        let app_name = config.app_name(&snapshot.manifest.package_name);
+        info_field("name", app_name);
+        if app_name != snapshot.manifest.package_name {
+            info_field("package", &snapshot.manifest.package_name);
+        }
+        info_field("version", &snapshot.manifest.version);
+
+        output::section("Binary");
+        info_field("binary", &snapshot.manifest.binary_name);
+        info_field("source", snapshot.manifest.binary_source.display());
+        info_field(
+            "default run",
+            display_option(snapshot.manifest.default_run.as_deref()),
+        );
+        info_field(
+            "default features",
+            display_list(&snapshot.manifest.default_features),
+        );
+        info_field(
+            "required features",
+            display_list(&snapshot.manifest.binary_required_features),
+        );
+
+        output::section("Host");
+        info_field("formats", display_list(&host_format_names()));
+
+        output::section("Build");
+        info_field("profile", &snapshot.profile);
+        info_field("tests", config.tests.mode);
+        info_field("clippy", config.clippy.mode);
+        info_field("output dir", snapshot.out_dir.display());
+        info_field("binary path", snapshot.binary_path().display());
+
+        output::section("Paths");
+        info_field("project root", snapshot.paths.project_root.display());
+        info_field("manifest", snapshot.paths.manifest_path.display());
+        info_field("config", snapshot.paths.config_path.display());
+
+        Ok(())
     }
-}
-
-fn run(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<()> {
-    let snapshot = ProjectSnapshot::load(paths, profile, out_dir)?;
-    let config = snapshot.breadbox_config()?;
-
-    output::info_header();
-
-    output::section("App");
-    let app_name = config.app_name(&snapshot.manifest.package_name);
-    info_field("name", app_name);
-    if app_name != snapshot.manifest.package_name {
-        info_field("package", &snapshot.manifest.package_name);
-    }
-    info_field("version", &snapshot.manifest.version);
-
-    output::section("Binary");
-    info_field("binary", &snapshot.manifest.binary_name);
-    info_field("source", snapshot.manifest.binary_source.display());
-    info_field(
-        "default run",
-        display_option(snapshot.manifest.default_run.as_deref()),
-    );
-    info_field(
-        "default features",
-        display_list(&snapshot.manifest.default_features),
-    );
-    info_field(
-        "required features",
-        display_list(&snapshot.manifest.binary_required_features),
-    );
-
-    output::section("Host");
-    info_field("formats", display_list(&host_format_names()));
-
-    output::section("Build");
-    info_field("profile", &snapshot.profile);
-    info_field("tests", config.tests.mode);
-    info_field("clippy", config.clippy.mode);
-    info_field("output dir", snapshot.out_dir.display());
-    info_field("binary path", snapshot.binary_path().display());
-
-    output::section("Paths");
-    info_field("project root", snapshot.paths.project_root.display());
-    info_field("manifest", snapshot.paths.manifest_path.display());
-    info_field("config", snapshot.paths.config_path.display());
-
-    Ok(())
 }
 
 fn info_field(label: &str, value: impl std::fmt::Display) {

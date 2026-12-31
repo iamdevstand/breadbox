@@ -12,7 +12,7 @@ use crate::config::BreadboxConfig;
 use crate::formats::Format;
 use crate::install::ResolvedInstall;
 use crate::output;
-use crate::project::{ProjectSnapshot, ResolvedPaths};
+use crate::project::ProjectSnapshot;
 use crate::test_gate::TestMode;
 
 /// Resolved configuration for one `breadbox build`/doctor-style build run.
@@ -43,33 +43,28 @@ impl BuildConfig {
     ///
     /// This reads Cargo/Breadbox metadata, enforces format allowlists and format
     /// manifest requirements, applies CLI gate overrides and resolves install files.
-    #[allow(clippy::too_many_arguments)]
     pub fn resolve(
         paths: &PathArgs,
         formats: &[Format],
-        out_dir: Option<&Path>,
-        profile: String,
         locked: bool,
         keep_temp: bool,
         test_mode: Option<TestMode>,
         clippy_mode: Option<ClippyMode>,
     ) -> Result<Self> {
-        let resolved_paths = ResolvedPaths::resolve(paths)?;
-        let formats = formats.to_vec();
-
-        let snapshot = ProjectSnapshot::load_with_paths(resolved_paths.clone(), &profile, out_dir)?;
+        let snapshot = ProjectSnapshot::load(paths)?;
         let breadbox = snapshot.breadbox_config()?;
+        let formats = formats.to_vec();
         breadbox.formats.ensure_allowed(&formats)?;
         crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let test_mode = test_mode.unwrap_or(breadbox.tests.mode);
         let clippy_mode = clippy_mode.unwrap_or(breadbox.clippy.mode);
         let install =
-            ResolvedInstall::resolve(&breadbox.install, &formats, &resolved_paths.project_root)?;
-        breadbox.validate(&formats, &resolved_paths.project_root)?;
+            ResolvedInstall::resolve(&breadbox.install, &formats, &snapshot.paths.project_root)?;
+        breadbox.validate(&formats, &snapshot.paths.project_root)?;
 
         Ok(Self {
-            project_root: resolved_paths.project_root,
-            manifest_path: resolved_paths.manifest_path,
+            project_root: snapshot.paths.project_root,
+            manifest_path: snapshot.paths.manifest_path,
             out_dir: snapshot.out_dir,
             target_dir: snapshot.manifest.target_directory.clone(),
             manifest: snapshot.manifest,
@@ -78,7 +73,7 @@ impl BuildConfig {
             resolved: install,
             formats,
             arch: snapshot.arch,
-            profile,
+            profile: snapshot.profile,
             locked,
             keep_temp,
             test_mode,

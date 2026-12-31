@@ -82,26 +82,6 @@ impl PathArgs {
 }
 
 #[derive(ClapArgs, Debug, Clone)]
-pub(crate) struct OutputArgs {
-    #[arg(
-        long = "out-dir",
-        value_name = "PATH",
-        value_hint = ValueHint::DirPath,
-        help = "Output directory (default: dist in the project root)"
-    )]
-    pub(crate) out_dir: Option<PathBuf>,
-
-    #[arg(
-        long = "profile",
-        value_name = "NAME",
-        default_value = "release",
-        value_parser = clap::builder::NonEmptyStringValueParser::new(),
-        help = "Cargo profile used for the application binary"
-    )]
-    pub(crate) profile: String,
-}
-
-#[derive(ClapArgs, Debug, Clone)]
 pub(crate) struct FormatArgs {
     #[arg(
         short = 'f',
@@ -157,5 +137,25 @@ pub fn run() -> Result<()> {
         Command::Info(info) => info.run(),
         Command::Init(init) => init.run(),
         Command::Completions(completions) => completions.run(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removed_build_options_are_rejected() {
+        for flag in ["--profile", "--out-dir"] {
+            let error =
+                Args::try_parse_from(["breadbox", "build", "--format", "raw", flag, "value"])
+                    .unwrap_err()
+                    .to_string();
+            assert!(
+                error.contains("unexpected argument"),
+                "unexpected error: {error}"
+            );
+        }
+        assert!(Args::try_parse_from(["breadbox", "info"]).is_ok());
     }
 }

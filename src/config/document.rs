@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 
 use crate::project::ProjectSnapshot;
 
-use super::interpolation;
+use super::{BuildSettings, interpolation};
 
 /// Parsed but not-yet-deserialized `breadbox.toml`.
 ///
@@ -29,6 +29,29 @@ impl ConfigDocument {
             path: path.to_path_buf(),
             value,
         })
+    }
+
+    pub(crate) fn build_settings(&self) -> Result<BuildSettings> {
+        let mut table = self
+            .value
+            .get("build")
+            .cloned()
+            .unwrap_or_else(|| toml::Value::Table(Default::default()));
+        if let toml::Value::Table(ref mut entries) = table {
+            for key in ["profile", "out-dir"] {
+                if let Some(value) = entries.get_mut(key) {
+                    interpolation::expand_build_settings(
+                        value,
+                        &self.value,
+                        &format!("{}.build.{key}", self.root_label()),
+                    )
+                    .with_context(|| format!("cannot interpolate [build] in {}", self.display()))?;
+                }
+            }
+        }
+        table
+            .try_into()
+            .with_context(|| format!("cannot parse [build] in {}", self.display()))
     }
 
     pub(crate) fn interpolate(&mut self, snapshot: &ProjectSnapshot) -> Result<()> {
@@ -54,5 +77,52 @@ impl ConfigDocument {
             .and_then(|name| name.to_str())
             .map(str::to_string)
             .unwrap_or_else(|| "breadbox.toml".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::super::build::ResolvedBuildSettings;
+    use super::*;
+
+    fn document(text: &str) -> (tempfile::TempDir, ConfigDocument) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("breadbox.toml");
+        std::fs::write(&path, text).unwrap();
+        (dir, ConfigDocument::load(&path).unwrap())
+    }
+
+    #[test]
+    fn build_settings_resolve_defaults_and_interpolation() {
+        let (_dir, document) = document(
+            r#"
+[variables]
+prof = "dev"
+
+[build]
+profile = "${var:prof}"
+"#,
+        );
+
+        let settings = document.build_settings().unwrap().resolve().unwrap();
+
+        assert_eq!(
+            settings,
+            ResolvedBuildSettings {
+                profile: "dev".into(),
+                out_dir: "dist".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn build_settings_reject_self_references() {
+        let (_dir, document) = document("[build]\nout-dir = \"${build:out-dir}\"\n");
+
+        let error = format!("{:#}", document.build_settings().unwrap_err());
+
+        assert!(error.contains("cannot be used while resolving [build] settings"));
     }
 }

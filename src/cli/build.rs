@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Args as ClapArgs;
 
-use super::{FormatArgs, OutputArgs, PathArgs};
+use super::{FormatArgs, PathArgs};
 use crate::clippy_gate::ClippyMode;
 use crate::output::ConfigSummaryMode;
 use crate::test_gate::TestMode;
@@ -14,9 +14,6 @@ pub struct BuildArgs {
 
     #[command(flatten)]
     pub selection: FormatArgs,
-
-    #[command(flatten)]
-    pub output: OutputArgs,
 
     #[arg(
         long = "no-locked",
@@ -60,8 +57,6 @@ impl BuildArgs {
         let config = BuildConfig::resolve(
             &self.paths,
             &formats,
-            self.output.out_dir.as_deref(),
-            self.output.profile.clone(),
             self.locked(),
             self.keep_temp,
             self.tests,
