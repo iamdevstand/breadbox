@@ -34,7 +34,7 @@ breadbox doctor --format raw
 breadbox build --format raw
 ```
 
-`breadbox init` creates a starter `breadbox.toml` from `Cargo.toml`. `breadbox build --format raw` writes a binary artifact to `dist/`.
+`breadbox init` creates a starter `breadbox.toml` from `Cargo.toml`. A config file is required for `build`, `doctor`, and `info`; pass `--config <PATH>` to use a different one.
 
 `breadbox build` passes `--locked` to Cargo by default. Use `--no-locked` when `Cargo.lock` needs to be updated.
 

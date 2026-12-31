@@ -73,21 +73,13 @@ fn run(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<()> {
     output::section("Paths");
     info_field("project root", snapshot.paths.project_root.display());
     info_field("manifest", snapshot.paths.manifest_path.display());
-    info_field(
-        "config",
-        display_path(snapshot.paths.config_path.as_deref()),
-    );
+    info_field("config", snapshot.paths.config_path.display());
 
     Ok(())
 }
 
 fn info_field(label: &str, value: impl std::fmt::Display) {
     output::field_width(label, value, INFO_LABEL_WIDTH);
-}
-
-fn display_path(path: Option<&Path>) -> String {
-    path.map(|path| path.display().to_string())
-        .unwrap_or_else(|| "<none>".to_string())
 }
 
 fn display_option(value: Option<&str>) -> String {

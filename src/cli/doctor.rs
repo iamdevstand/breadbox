@@ -3,11 +3,10 @@ use clap::Args as ClapArgs;
 
 use super::{FormatArgs, PathArgs};
 use crate::{
-    config::BreadboxConfig,
     dependencies,
     formats::required_dependencies,
     output,
-    project::{ConfigPaths, ProjectSnapshot},
+    project::{ProjectSnapshot, ResolvedPaths},
 };
 
 #[derive(ClapArgs, Debug)]
@@ -21,26 +20,21 @@ pub struct DoctorArgs {
 
 impl DoctorArgs {
     pub(super) fn run(&self) -> Result<()> {
-        let paths = &self.paths;
-        let config_paths = ConfigPaths::resolve(paths)?;
-        let project_root = &config_paths.project_root;
+        let resolved_paths = ResolvedPaths::resolve(&self.paths)?;
         let selected_formats = self.selection.resolve()?;
 
-        let config = if config_paths.config_path.is_some() {
-            if !dependencies::CARGO.is_available(project_root) {
-                bail!(
-                    "cargo is required to load the breadbox config: {}",
-                    dependencies::CARGO_MESSAGE
-                );
-            }
-            ProjectSnapshot::resolve(paths, "release", None)?.breadbox_config()?
-        } else {
-            BreadboxConfig::default()
-        };
+        if !dependencies::CARGO.is_available(&resolved_paths.project_root) {
+            bail!(
+                "cargo is required to load the breadbox config: {}",
+                dependencies::CARGO_MESSAGE
+            );
+        }
+        let snapshot = ProjectSnapshot::resolve_with_paths(resolved_paths, "release", None)?;
+        let config = snapshot.breadbox_config()?;
 
         config.formats.ensure_allowed(&selected_formats)?;
         let required = required_dependencies(&selected_formats, &config.formats);
-        let missing = dependencies::missing(project_root, &required);
+        let missing = dependencies::missing(&snapshot.paths.project_root, &required);
         output::dependency_header();
         let mut seen = Vec::new();
         for dependency in &required {

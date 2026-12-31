@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::arch::Arch;
 use crate::cargo_manifest::CargoManifest;
@@ -11,31 +11,12 @@ use crate::config::BreadboxConfig;
 use crate::dependencies;
 use crate::platform::EXE_SUFFIX;
 
-/// Canonicalized project, manifest and optional config paths.
+/// Canonicalized project, manifest and config paths.
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedPaths {
     pub(crate) project_root: PathBuf,
     pub(crate) manifest_path: PathBuf,
-    pub(crate) config_path: Option<PathBuf>,
-}
-
-/// Project/config paths used by commands that do not require a full build snapshot.
-#[derive(Debug, Clone)]
-pub(crate) struct ConfigPaths {
-    pub(crate) project_root: PathBuf,
-    pub(crate) config_path: Option<PathBuf>,
-}
-
-impl ConfigPaths {
-    /// Resolves project root and optional config path without loading Cargo metadata.
-    pub(crate) fn resolve(paths: &PathArgs) -> Result<Self> {
-        let project_root = resolve_project_root(paths.project_root())?;
-        let config_path = resolve_config_path(&project_root, paths.config_path())?;
-        Ok(Self {
-            project_root,
-            config_path,
-        })
-    }
+    pub(crate) config_path: PathBuf,
 }
 
 /// Canonicalizes the project root (or current directory when unset).
@@ -57,24 +38,21 @@ pub(crate) fn resolve_path(root: &Path, path: impl AsRef<Path>) -> PathBuf {
     }
 }
 
-fn resolve_config_path(project_root: &Path, config_path: Option<&Path>) -> Result<Option<PathBuf>> {
-    match config_path {
-        Some(path) => Ok(Some(
-            canonicalize_path(&resolve_path(project_root, path))
-                .with_context(|| format!("cannot resolve breadbox config: {}", path.display()))?,
-        )),
-        None => {
-            let default = project_root.join("breadbox.toml");
-            if default.is_file() {
-                Ok(Some(
-                    canonicalize_path(&default)
-                        .with_context(|| "cannot resolve breadbox config")?,
-                ))
-            } else {
-                Ok(None)
-            }
-        }
+fn resolve_config_path(project_root: &Path, config_path: Option<&Path>) -> Result<PathBuf> {
+    let path = resolve_path(
+        project_root,
+        config_path.unwrap_or(Path::new("breadbox.toml")),
+    );
+    if !path.is_file() {
+        let hint = if config_path.is_some() {
+            "pass an existing --config <PATH>"
+        } else {
+            "run `breadbox init` to create one (or pass --config <PATH>)"
+        };
+        bail!("breadbox config not found: {}; {hint}", path.display());
     }
+    canonicalize_path(&path)
+        .with_context(|| format!("cannot resolve breadbox config: {}", path.display()))
 }
 
 fn canonicalize_path(path: &Path) -> Result<PathBuf> {
@@ -157,12 +135,6 @@ impl ProjectSnapshot {
         Self::resolve_with_paths(paths, profile, out_dir)
     }
 
-    /// Resolves paths and metadata without checking host dependencies.
-    pub(crate) fn resolve(paths: &PathArgs, profile: &str, out_dir: Option<&Path>) -> Result<Self> {
-        let paths = ResolvedPaths::resolve(paths)?;
-        Self::resolve_with_paths(paths, profile, out_dir)
-    }
-
     /// Resolves manifest/arch/output/binary-path metadata from paths.
     pub(crate) fn resolve_with_paths(
         paths: ResolvedPaths,
@@ -184,9 +156,9 @@ impl ProjectSnapshot {
         })
     }
 
-    /// Loads `breadbox.toml` (or defaults) using this snapshot for interpolation.
+    /// Loads the resolved config file using this snapshot for interpolation.
     pub(crate) fn breadbox_config(&self) -> Result<BreadboxConfig> {
-        BreadboxConfig::load(self.paths.config_path.as_deref(), self)
+        BreadboxConfig::load(&self.paths.config_path, self)
     }
 
     /// Path to the built application binary for the resolved profile.
@@ -207,4 +179,53 @@ fn resolve_binary_path(target_dir: &Path, profile: &str, binary_name: &str) -> P
         other => other,
     };
     target_dir.join(profile).join(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn missing_default_config_errors_with_init_hint() {
+        let root = tempdir().unwrap();
+
+        let error = resolve_config_path(root.path(), None)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("breadbox config not found"));
+        assert!(error.contains("breadbox init"));
+    }
+
+    #[test]
+    fn missing_explicit_config_errors_with_config_hint() {
+        let root = tempdir().unwrap();
+
+        let error = resolve_config_path(root.path(), Some(Path::new("custom.toml")))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("breadbox config not found"));
+        assert!(error.contains("--config <PATH>"));
+        assert!(!error.contains("breadbox init"));
+    }
+
+    #[test]
+    fn existing_config_resolves_canonically() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join("breadbox.toml"), "").unwrap();
+
+        let default = resolve_config_path(root.path(), None).unwrap();
+        let explicit = resolve_config_path(root.path(), Some(Path::new("breadbox.toml"))).unwrap();
+
+        assert_eq!(
+            default,
+            canonicalize_path(&root.path().join("breadbox.toml")).unwrap()
+        );
+        assert_eq!(explicit, default);
+    }
 }

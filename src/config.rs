@@ -47,15 +47,12 @@ pub struct BreadboxConfig {
 }
 
 impl BreadboxConfig {
-    /// Loads and validates a config file, returning defaults when no file exists.
+    /// Loads and validates a config file.
     ///
     /// Interpolation happens before deserialization so typed values (ints/bools/
     /// arrays/tables) can be produced by whole-string tokens.
-    pub fn load(path: Option<&Path>, snapshot: &ProjectSnapshot) -> Result<Self> {
-        let Some(mut document) = ConfigDocument::load(path)? else {
-            return Ok(Self::default());
-        };
-
+    pub fn load(path: &Path, snapshot: &ProjectSnapshot) -> Result<Self> {
+        let mut document = ConfigDocument::load(path)?;
         document.interpolate(snapshot)?;
         let config: Self = document.deserialize()?;
         config.install.validate()?;

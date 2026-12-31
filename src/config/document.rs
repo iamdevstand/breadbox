@@ -15,24 +15,20 @@ use super::interpolation;
 /// struct deserialization.
 #[derive(Debug, Clone)]
 pub(crate) struct ConfigDocument {
-    path: Option<PathBuf>,
+    path: PathBuf,
     value: toml::Value,
 }
 
 impl ConfigDocument {
-    pub(crate) fn load(path: Option<&Path>) -> Result<Option<Self>> {
-        let Some(path) = path else {
-            return Ok(None);
-        };
-
+    pub(crate) fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read config: {}", path.display()))?;
         let value = toml::from_str(&text)
             .with_context(|| format!("cannot parse config: {}", path.display()))?;
-        Ok(Some(Self {
-            path: Some(path.to_path_buf()),
+        Ok(Self {
+            path: path.to_path_buf(),
             value,
-        }))
+        })
     }
 
     pub(crate) fn interpolate(&mut self, snapshot: &ProjectSnapshot) -> Result<()> {
@@ -49,16 +45,12 @@ impl ConfigDocument {
     }
 
     fn display(&self) -> String {
-        self.path
-            .as_deref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| "<none>".to_string())
+        self.path.display().to_string()
     }
 
     fn root_label(&self) -> String {
         self.path
-            .as_deref()
-            .and_then(|path| path.file_name())
+            .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_string)
             .unwrap_or_else(|| "breadbox.toml".to_string())

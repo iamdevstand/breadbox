@@ -34,7 +34,7 @@ pub(crate) fn resolved_paths() -> ResolvedPaths {
     ResolvedPaths {
         project_root: PathBuf::from("/project"),
         manifest_path: PathBuf::from("/project/Cargo.toml"),
-        config_path: Some(PathBuf::from("/project/breadbox.toml")),
+        config_path: PathBuf::from("/project/breadbox.toml"),
     }
 }
 
