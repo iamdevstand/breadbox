@@ -15,7 +15,6 @@ use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
 use crate::formats::util;
 use crate::formats::{Format, FormatsConfig, Host};
-use crate::linux::install::FileRole;
 use crate::linux::{install as linux_install, staging};
 use crate::output;
 use crate::pipeline::{self, BuildContext};
@@ -170,14 +169,12 @@ fn config_dependencies(formats: &FormatsConfig) -> &'static [Dependency] {
 }
 
 pub(crate) fn package_name(name: &str) -> Result<String> {
-    util::sanitize_package_name(
+    util::sanitized_package_name(
         name,
         |character| matches!(character, '.' | '+' | '-'),
-        &format!("package name '{name}' cannot be converted to a Debian package name"),
-        Some((
-            2,
-            &format!("package name '{name}' must be at least two characters for deb builds"),
-        )),
+        "Debian",
+        "deb",
+        Some(2),
     )
 }
 
@@ -290,27 +287,16 @@ fn control_contents(config: &BuildConfig, stage: &Path, depends: Option<&str>) -
 }
 
 fn write_conffiles(control_dir: &Path, stage: &Path, staged: &staging::StagedPaths) -> Result<()> {
-    let mut entries = BTreeSet::new();
-    for file in &staged.files {
-        if !matches!(file.role, FileRole::Config) {
-            continue;
-        }
-        let relative = file
-            .destination
-            .strip_prefix(stage)
-            .unwrap_or(&file.destination);
-        let unix = relative.to_string_lossy().replace('\\', "/");
-        let unix = unix.trim_start_matches('/');
-        if !unix.is_empty() {
-            entries.insert(format!("/{unix}"));
-        }
-    }
+    let entries: Vec<String> = staging::config_unix_paths(stage, staged)
+        .into_iter()
+        .map(|unix| format!("/{unix}"))
+        .collect();
     if entries.is_empty() {
         return Ok(());
     }
 
     let path = control_dir.join("conffiles");
-    let contents = format!("{}\n", entries.into_iter().collect::<Vec<_>>().join("\n"));
+    let contents = format!("{}\n", entries.join("\n"));
     fs::write(&path, contents).with_context(|| format!("cannot write {}", path.display()))?;
     linux_install::set_mode(&path, linux_install::DEFAULT_FILE_MODE)
 }
@@ -392,17 +378,7 @@ fn resolve_depends(root: &Path, binaries: &[PathBuf], extra: &[&str]) -> Result<
 }
 
 fn join_dependencies(values: &[&str], extra: &[&str]) -> Option<String> {
-    let mut parts = Vec::new();
-    for value in values
-        .iter()
-        .chain(extra.iter())
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-    {
-        if !parts.contains(&value) {
-            parts.push(value);
-        }
-    }
+    let parts = util::normalized_deduped_strs(values.iter().chain(extra.iter()).copied());
     if parts.is_empty() {
         None
     } else {
@@ -490,6 +466,7 @@ mod tests {
         Config, debian_control_version, debian_version, elf_paths, join_dependencies, package_name,
         validate_section,
     };
+
     use crate::linux::install::FileRole;
     use crate::linux::staging::{StagedInstallFile, StagedPaths};
 

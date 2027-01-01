@@ -114,10 +114,11 @@ fn validate_config(config: &BreadboxConfig, _root: &Path) -> Result<()> {
 }
 
 pub(crate) fn package_name(name: &str) -> Result<String> {
-    util::sanitize_package_name(
+    util::sanitized_package_name(
         name,
         |character| matches!(character, '.' | '+' | '-'),
-        &format!("package name '{name}' cannot be converted to an RPM package name"),
+        "RPM",
+        "rpm",
         None,
     )
 }

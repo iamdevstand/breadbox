@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -14,7 +13,6 @@ use crate::config::BreadboxConfig;
 use crate::dependencies::Dependency;
 use crate::formats::util;
 use crate::formats::{Format, FormatsConfig, Host};
-use crate::linux::install::FileRole;
 use crate::linux::{install as linux_install, staging};
 use crate::output;
 use crate::pipeline::{self, BuildContext};
@@ -124,13 +122,7 @@ impl Config {
 }
 
 fn normalized_deduped(values: &[String]) -> Vec<&str> {
-    let mut result = Vec::new();
-    for value in util::normalized_list(values) {
-        if !result.contains(&value) {
-            result.push(value);
-        }
-    }
-    result
+    util::normalized_deduped(values)
 }
 
 fn validate_pkgrel(pkgrel: &str) -> Result<()> {
@@ -191,10 +183,11 @@ fn config_dependencies(formats: &FormatsConfig) -> &'static [Dependency] {
 }
 
 pub(crate) fn package_name(name: &str) -> Result<String> {
-    util::sanitize_package_name(
+    util::sanitized_package_name(
         name,
         |character| matches!(character, '@' | '.' | '+' | '-'),
-        &format!("package name '{name}' cannot be converted to an Arch package name"),
+        "Arch",
+        "pkg",
         None,
     )
 }
@@ -415,21 +408,7 @@ fn shell_quote(value: &str) -> String {
 }
 
 fn backup_entries(root: &Path, staged: &staging::StagedPaths) -> Vec<String> {
-    let mut entries = BTreeSet::new();
-    for file in &staged.files {
-        if !matches!(file.role, FileRole::Config) {
-            continue;
-        }
-        let relative = file
-            .destination
-            .strip_prefix(root)
-            .unwrap_or(&file.destination);
-        let unix = relative.to_string_lossy().replace('\\', "/");
-        if !unix.is_empty() {
-            entries.insert(unix);
-        }
-    }
-    entries.into_iter().collect()
+    staging::config_unix_paths(root, staged)
 }
 
 fn find_package(root: &Path, expected: &str) -> Option<PathBuf> {

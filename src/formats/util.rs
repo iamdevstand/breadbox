@@ -11,6 +11,50 @@ pub(super) fn normalized_list(entries: &[String]) -> Vec<&str> {
         .collect()
 }
 
+pub(super) fn validated_normalized_list<'a>(
+    values: &'a [String],
+    key: &str,
+    validation: &mut Validation,
+) -> Vec<&'a str> {
+    let mut result = Vec::new();
+    for value in values {
+        let value = value.trim();
+        if value.is_empty() {
+            validation.push(anyhow!("{key} contains an empty value"));
+            continue;
+        }
+        if value
+            .chars()
+            .any(|character| matches!(character, '\n' | '\r'))
+        {
+            validation.push(anyhow!("{key} must not contain newlines"));
+            continue;
+        }
+        result.push(value);
+    }
+    result
+}
+
+pub(super) fn normalized_deduped(values: &[String]) -> Vec<&str> {
+    normalized_deduped_strs(normalized_list(values))
+}
+
+pub(super) fn normalized_deduped_strs<'a>(
+    values: impl IntoIterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let mut result = Vec::new();
+    for value in values
+        .into_iter()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if !result.contains(&value) {
+            result.push(value);
+        }
+    }
+    result
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum DependencyClausePolicy {
     NewlinesOnly,
@@ -70,6 +114,42 @@ pub(super) fn validate_required_fields(
     }
 }
 
+pub(super) fn sanitized_package_name(
+    name: &str,
+    is_allowed_extra: fn(char) -> bool,
+    package_kind: &str,
+    build_label: &str,
+    min_length: Option<usize>,
+) -> Result<String> {
+    let article = match package_kind.chars().next() {
+        Some('A' | 'E' | 'I' | 'O' | 'U' | 'R') => "an",
+        _ => "a",
+    };
+    let conversion_error = format!(
+        "package name '{name}' cannot be converted to {article} {package_kind} package name"
+    );
+    let min_length = min_length.map(|required_length| {
+        let count = match required_length {
+            1 => "one".to_string(),
+            2 => "two".to_string(),
+            3 => "three".to_string(),
+            4 => "four".to_string(),
+            5 => "five".to_string(),
+            other => other.to_string(),
+        };
+        (
+            required_length,
+            format!(
+                "package name '{name}' must be at least {count} characters for {build_label} builds"
+            ),
+        )
+    });
+    let min_length = min_length
+        .as_ref()
+        .map(|(required_length, message)| (*required_length, message.as_str()));
+    sanitize_package_name(name, is_allowed_extra, &conversion_error, min_length)
+}
+
 pub(super) fn sanitize_package_name(
     package_name: &str,
     is_allowed_extra: fn(char) -> bool,
@@ -109,6 +189,7 @@ mod tests {
     use super::{
         DependencyClausePolicy, normalized_list, sanitize_package_name,
         validate_dependency_clauses, validate_required_field, validate_required_fields,
+        validated_normalized_list,
     };
 
     fn list(values: &[&str]) -> Vec<String> {
@@ -128,6 +209,19 @@ mod tests {
         let entries = list(&[" alpha ", "", "  ", "beta", "alpha"]);
 
         assert_eq!(normalized_list(&entries), ["alpha", "beta", "alpha"]);
+    }
+
+    #[test]
+    fn validated_normalized_list_reports_empty_and_newline_values() {
+        let mut validation = Validation::new();
+        let entries = list(&[" ok ", "", "line\nbreak"]);
+        let values =
+            validated_normalized_list(&entries, "formats.appimage.libraries", &mut validation);
+
+        assert_eq!(values, ["ok"]);
+        let error = validation.finish().unwrap_err().to_string();
+        assert!(error.contains("formats.appimage.libraries contains an empty value"));
+        assert!(error.contains("formats.appimage.libraries must not contain newlines"));
     }
 
     #[test]

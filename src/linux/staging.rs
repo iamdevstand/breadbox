@@ -97,3 +97,23 @@ pub(crate) fn push_file(files: &mut Vec<StagedInstallFile>, destination: PathBuf
         files.push(StagedInstallFile { destination, role });
     }
 }
+
+pub(crate) fn relative_unix_path(root: &Path, destination: &Path) -> Option<String> {
+    let relative = destination.strip_prefix(root).unwrap_or(destination);
+    let unix = relative.to_string_lossy().replace('\\', "/");
+    let unix = unix.trim_start_matches('/').to_string();
+    if unix.is_empty() { None } else { Some(unix) }
+}
+
+pub(crate) fn config_unix_paths(root: &Path, staged: &StagedPaths) -> Vec<String> {
+    let mut entries = std::collections::BTreeSet::new();
+    for file in &staged.files {
+        if !matches!(file.role, FileRole::Config) {
+            continue;
+        }
+        if let Some(unix) = relative_unix_path(root, &file.destination) {
+            entries.insert(unix);
+        }
+    }
+    entries.into_iter().collect()
+}

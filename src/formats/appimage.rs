@@ -18,6 +18,8 @@ use crate::pipeline::{self, BuildContext};
 use crate::project::resolve_path;
 use crate::validation::Validation;
 
+use super::util;
+
 const WGET: Dependency = Dependency::tool_with_message("wget", "Install wget");
 const SHA256SUM: Dependency = Dependency::tool_with_message("sha256sum", "Install coreutils");
 const LINUXDEPLOY_RELEASE: &str = "1-alpha-20251107-1";
@@ -32,7 +34,7 @@ pub(crate) struct Config {
 impl Config {
     fn validate(&self, root: &Path) -> Result<()> {
         let mut validation = Validation::new();
-        for value in normalized_list(
+        for value in util::validated_normalized_list(
             &self.libraries,
             "formats.appimage.libraries",
             &mut validation,
@@ -45,7 +47,7 @@ impl Config {
                 ));
             }
         }
-        let _ = normalized_list(
+        let _ = util::validated_normalized_list(
             &self.exclude_libraries,
             "formats.appimage.exclude-libraries",
             &mut validation,
@@ -54,47 +56,15 @@ impl Config {
     }
 
     fn resolved_libraries(&self, root: &Path) -> Vec<PathBuf> {
-        self.libraries
-            .iter()
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
+        util::normalized_list(&self.libraries)
+            .into_iter()
             .map(|value| resolve_path(root, value))
             .collect()
     }
 
     fn exclude_libraries(&self) -> Vec<&str> {
-        self.exclude_libraries
-            .iter()
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .collect()
+        util::normalized_list(&self.exclude_libraries)
     }
-}
-
-fn normalized_list<'a>(
-    values: &'a [String],
-    key: &str,
-    validation: &mut Validation,
-) -> Vec<&'a str> {
-    let mut result = Vec::new();
-    for value in values {
-        let value = value.trim();
-        if value.is_empty() {
-            validation.push(anyhow!("{key} contains an empty value"));
-            continue;
-        }
-        if value
-            .chars()
-            .any(|character| matches!(character, '\n' | '\r'))
-        {
-            validation.push(anyhow!("{key} must not contain newlines"));
-            continue;
-        }
-        result.push(value);
-    }
-    result
 }
 
 pub(crate) const SPEC: Format = Format {
