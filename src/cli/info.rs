@@ -43,7 +43,8 @@ impl InfoArgs {
         );
 
         output::section("Host");
-        info_field("formats", display_list(&host_format_names()));
+        let allowed = config.formats.allowed_formats()?;
+        info_field("formats", host_formats_line(allowed.as_deref()));
 
         output::section("Build");
         info_field("profile", &snapshot.profile);
@@ -85,11 +86,22 @@ fn display_list<T: AsRef<str>>(values: &[T]) -> String {
     }
 }
 
-fn host_format_names() -> Vec<String> {
+fn host_formats_line(allowed: Option<&[crate::formats::Format]>) -> String {
     let mut names = crate::formats::host_supported_formats()
         .iter()
-        .map(|format| format.name.to_string())
+        .map(|format| {
+            let disallowed = allowed.is_some_and(|allowed| !allowed.contains(format));
+            if disallowed {
+                format!("{} (disallowed)", format.name)
+            } else {
+                format.name.to_string()
+            }
+        })
         .collect::<Vec<_>>();
     names.sort_unstable();
-    names
+    if names.is_empty() {
+        "<none>".to_string()
+    } else {
+        names.join(", ")
+    }
 }

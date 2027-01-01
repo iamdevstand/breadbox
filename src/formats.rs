@@ -91,7 +91,7 @@ impl FormatsConfig {
         )
     }
 
-    fn allowed_formats(&self) -> Result<Option<Vec<Format>>> {
+    pub(crate) fn allowed_formats(&self) -> Result<Option<Vec<Format>>> {
         let Some(values) = self.allowed.as_deref() else {
             return Ok(None);
         };
