@@ -5,6 +5,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
+use shlex::try_quote;
 
 use crate::arch::Arch;
 use crate::build_config::BuildConfig;
@@ -346,48 +347,48 @@ fn pkgbuild(
     let homepage = config.breadbox.homepage();
 
     let mut lines = vec![
-        format!("pkgname={}", shell_quote(name)),
-        format!("pkgver={}", shell_quote(version)),
-        format!("pkgrel={}", shell_quote(format_config.pkgrel())),
-        format!("pkgdesc={}", shell_quote(description)),
-        format!("arch=({})", shell_quote(arch)),
+        format!("pkgname={}", shell_quote(name)?),
+        format!("pkgver={}", shell_quote(version)?),
+        format!("pkgrel={}", shell_quote(format_config.pkgrel())?),
+        format!("pkgdesc={}", shell_quote(description)?),
+        format!("arch=({})", shell_quote(arch)?),
     ];
     if let Some(epoch) = epoch {
         lines.push(format!("epoch={epoch}"));
     }
     if let Some(url) = homepage {
-        lines.push(format!("url={}", shell_quote(url)));
+        lines.push(format!("url={}", shell_quote(url)?));
     }
-    lines.push(format!("license=({})", shell_quote(license)));
+    lines.push(format!("license=({})", shell_quote(license)?));
     lines.push(format!(
         "depends=({})",
-        shell_array(&format_config.extra_depends())
+        shell_array(&format_config.extra_depends())?
     ));
     let optdepends = format_config.optdepends();
     if !optdepends.is_empty() {
-        lines.push(format!("optdepends=({})", shell_array(&optdepends)));
+        lines.push(format!("optdepends=({})", shell_array(&optdepends)?));
     }
     let provides = format_config.provides();
     if !provides.is_empty() {
-        lines.push(format!("provides=({})", shell_array(&provides)));
+        lines.push(format!("provides=({})", shell_array(&provides)?));
     }
     let conflicts = format_config.conflicts();
     if !conflicts.is_empty() {
-        lines.push(format!("conflicts=({})", shell_array(&conflicts)));
+        lines.push(format!("conflicts=({})", shell_array(&conflicts)?));
     }
     let replaces = format_config.replaces();
     if !replaces.is_empty() {
-        lines.push(format!("replaces=({})", shell_array(&replaces)));
+        lines.push(format!("replaces=({})", shell_array(&replaces)?));
     }
     lines.push("options=('!debug')".to_string());
 
     let backups = backup_entries(stage, staged);
     if !backups.is_empty() {
-        lines.push(format!("backup=({})", shell_array(&backups)));
+        lines.push(format!("backup=({})", shell_array(&backups)?));
     }
     lines.push(format!(
         "_breadbox_root={}",
-        shell_quote(&stage.display().to_string())
+        shell_quote(&stage.display().to_string())?
     ));
     lines.push("package() {".to_string());
     lines.push("  cp -a \"$_breadbox_root/.\" \"$pkgdir/\"".to_string());
@@ -395,16 +396,18 @@ fn pkgbuild(
     Ok(format!("{}\n", lines.join("\n")))
 }
 
-fn shell_array<T: AsRef<str>>(values: &[T]) -> String {
+fn shell_array<T: AsRef<str>>(values: &[T]) -> Result<String> {
     values
         .iter()
         .map(|value| shell_quote(value.as_ref()))
-        .collect::<Vec<_>>()
-        .join(" ")
+        .collect::<Result<Vec<_>>>()
+        .map(|values| values.join(" "))
 }
 
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
+fn shell_quote(value: &str) -> Result<String> {
+    try_quote(value)
+        .with_context(|| format!("cannot shell-quote PKGBUILD value: {value}"))
+        .map(|quoted| quoted.into_owned())
 }
 
 fn backup_entries(root: &Path, staged: &staging::StagedPaths) -> Vec<String> {
@@ -519,7 +522,7 @@ mod tests {
         .unwrap();
 
         assert!(pkgbuild.lines().any(|line| line == "epoch=2"));
-        assert!(pkgbuild.lines().any(|line| line == "pkgrel='3'"));
+        assert!(pkgbuild.lines().any(|line| line == "pkgrel=3"));
     }
 
     #[test]
@@ -598,13 +601,27 @@ replaces = ["demo-old"]
         )
         .unwrap();
 
-        assert!(pkgbuild.contains("pkgdesc='Demo app'\"'\"'s build'"));
-        assert!(pkgbuild.contains("depends=('glibc')"));
+        assert!(pkgbuild.contains("pkgdesc=\"Demo app's build\""));
+        assert!(pkgbuild.contains("depends=(glibc)"));
         assert!(pkgbuild.contains("optdepends=('ffmpeg: media support')"));
-        assert!(pkgbuild.contains("provides=('demo-alt')"));
-        assert!(pkgbuild.contains("conflicts=('demo-old')"));
-        assert!(pkgbuild.contains("replaces=('demo-old')"));
-        assert_eq!(shell_quote("a'b"), "'a'\"'\"'b'");
+        assert!(pkgbuild.contains("provides=(demo-alt)"));
+        assert!(pkgbuild.contains("conflicts=(demo-old)"));
+        assert!(pkgbuild.contains("replaces=(demo-old)"));
+        assert_eq!(shell_quote("a'b").unwrap(), "\"a'b\"");
+    }
+
+    #[test]
+    fn shell_quote_escapes_posix_metacharacters() {
+        assert_eq!(shell_quote("plain").unwrap(), "plain");
+        assert_eq!(shell_quote("a b").unwrap(), "'a b'");
+        assert_eq!(shell_quote("Hi!").unwrap(), "'Hi!'");
+        let metacharacters = "$HOME `id` \\x";
+        assert_eq!(
+            shlex::split(&shell_quote(metacharacters).unwrap()),
+            Some(vec![metacharacters.to_string()])
+        );
+        assert_eq!(shell_quote("line1\nline2").unwrap(), "'line1\nline2'");
+        assert!(shell_quote("bad\0value").is_err());
     }
 
     #[test]
