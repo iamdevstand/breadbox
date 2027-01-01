@@ -4,7 +4,7 @@
 //! - `config:` reads values from the current config (excluding `variables`).
 //! - `manifest:` reads Cargo manifest-derived values.
 //! - `build:` reads resolved build values (profile, arch, paths). While resolving
-//!   `[build]` settings (`profile`, `out-dir`), `manifest:` and `build:` tokens
+//!   `[build]` settings (`profile`, `out-dir`, `bin`), `manifest:` and `build:` tokens
 //!   are unavailable. Only `var:` and `config:` tokens work there.
 //! - `var:` reads from top-level `[variables]`.
 //!

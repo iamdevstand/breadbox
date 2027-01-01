@@ -135,7 +135,7 @@ impl ProjectSnapshot {
     pub(crate) fn resolve_with_paths(paths: ResolvedPaths) -> Result<Self> {
         let document = ConfigDocument::load(&paths.config_path)?;
         let settings = document.build_settings()?.resolve()?;
-        let manifest = CargoManifest::load(&paths.manifest_path)?;
+        let manifest = CargoManifest::load(&paths.manifest_path, settings.bin.as_deref())?;
         let arch = Arch::detect()?;
         let out_dir = resolve_path(&paths.project_root, &settings.out_dir);
         let binary_path = resolve_binary_path(

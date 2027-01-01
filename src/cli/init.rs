@@ -210,7 +210,7 @@ fn render_scaffold(package: &CargoPackage) -> String {
     }
 
     output.push_str(
-        "\n[build]\nprofile = \"release\"\nout-dir = \"dist\"\n\n[linux]\nidentifier = \"${manifest:package-name}\"\n# epoch = 1\n",
+        "\n[build]\nprofile = \"release\"\nout-dir = \"dist\"\n# bin = \"...\"\n\n[linux]\nidentifier = \"${manifest:package-name}\"\n# epoch = 1\n",
     );
     output
 }

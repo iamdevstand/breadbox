@@ -64,9 +64,9 @@ struct Target {
 impl CargoManifest {
     /// Loads package metadata via `cargo metadata --no-deps` and selects a binary target.
     ///
-    /// Selection prefers `package.default-run`. Otherwise requires exactly one
-    /// buildable `bin` target given default-enabled features.
-    pub fn load(manifest_path: &Path) -> Result<Self> {
+    /// Selection prefers `selected_bin` from `[build] bin`, then `package.default-run`.
+    /// Otherwise requires exactly one buildable `bin` target given default-enabled features.
+    pub fn load(manifest_path: &Path, selected_bin: Option<&str>) -> Result<Self> {
         let output = Command::new("cargo")
             .arg("metadata")
             .arg("--format-version")
@@ -107,7 +107,7 @@ impl CargoManifest {
             })?;
 
         let enabled_features = default_enabled_features(&package.features);
-        let binary = select_binary(&package, &enabled_features)?;
+        let binary = select_binary(&package, &enabled_features, selected_bin)?;
         let binary_name = binary.name.clone();
         let binary_source = binary.src_path.clone();
         let mut binary_required_features = binary.required_features.clone();
@@ -138,7 +138,52 @@ impl CargoManifest {
 fn select_binary<'a>(
     package: &'a Package,
     enabled_features: &HashSet<String>,
+    selected_bin: Option<&str>,
 ) -> Result<&'a Target> {
+    if let Some(name) = selected_bin {
+        let bins: Vec<&Target> = package
+            .targets
+            .iter()
+            .filter(|target| is_bin(target))
+            .collect();
+        let target = bins
+            .iter()
+            .copied()
+            .find(|target| target.name == name)
+            .with_context(|| {
+                if bins.is_empty() {
+                    format!(
+                        "build.bin names unknown binary '{name}'. No binary targets found in Cargo.toml"
+                    )
+                } else {
+                    let mut names = bins
+                        .iter()
+                        .map(|target| target.name.as_str())
+                        .collect::<Vec<_>>();
+                    names.sort_unstable();
+                    format!(
+                        "build.bin names unknown binary '{name}'. Available binary targets: {}",
+                        names.join(", ")
+                    )
+                }
+            })?;
+        let mut missing = target
+            .required_features
+            .iter()
+            .map(String::as_str)
+            .filter(|feature| !enabled_features.contains(*feature))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            missing.sort_unstable();
+            bail!(
+                "build.bin '{}' requires features not enabled by default: {}",
+                name,
+                missing.join(", ")
+            );
+        }
+        return Ok(target);
+    }
+
     let binaries: Vec<&Target> = package
         .targets
         .iter()
@@ -162,7 +207,7 @@ fn select_binary<'a>(
                 .collect::<Vec<_>>();
             names.sort_unstable();
             bail!(
-                "multiple buildable binary targets found; set package.default-run to choose one: {}",
+                "multiple buildable binary targets found; set [build] bin in breadbox.toml or package.default-run in Cargo.toml to choose one: {}",
                 names.join(", ")
             );
         }
@@ -183,12 +228,20 @@ fn default_enabled_features(features: &HashMap<String, Vec<String>>) -> HashSet<
         }
 
         if let Some(requirements) = features.get(&feature) {
-            pending.extend(
-                requirements
-                    .iter()
-                    .filter(|requirement| !requirement.contains(':') && !requirement.contains('/'))
-                    .cloned(),
-            );
+            for requirement in requirements {
+                if requirement.contains(':') {
+                    continue;
+                }
+                match requirement.split_once('/') {
+                    Some((dependency, _)) if !dependency.ends_with('?') => {
+                        if features.contains_key(dependency) {
+                            pending.push(dependency.to_string());
+                        }
+                    }
+                    Some(_) => {}
+                    None => pending.push(requirement.clone()),
+                }
+            }
         }
     }
 
@@ -204,4 +257,74 @@ fn is_buildable(target: &Target, enabled_features: &HashSet<String>) -> bool {
         .required_features
         .iter()
         .all(|feature| enabled_features.contains(feature))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(name: &str, required_features: &[&str]) -> Target {
+        Target {
+            name: name.into(),
+            kind: vec!["bin".into()],
+            required_features: required_features
+                .iter()
+                .map(|feature| feature.to_string())
+                .collect(),
+            src_path: PathBuf::from(name),
+        }
+    }
+
+    fn package(default: &[&str], targets: Vec<Target>) -> Package {
+        let mut features = HashMap::new();
+        if !default.is_empty() {
+            features.insert(
+                "default".into(),
+                default.iter().map(|feature| feature.to_string()).collect(),
+            );
+        }
+        features.insert("dep".into(), vec!["dep:dep".into()]);
+        Package {
+            name: "demo".into(),
+            version: "0.1.0".into(),
+            description: None,
+            homepage: None,
+            repository: None,
+            documentation: None,
+            license: None,
+            authors: Vec::new(),
+            manifest_path: PathBuf::new(),
+            default_run: Some("gui".into()),
+            features,
+            targets,
+        }
+    }
+
+    #[test]
+    fn explicit_bin_overrides_default_run_and_reports_unknown_names() {
+        let manifest = package(&[], vec![target("gui", &[]), target("cli", &[])]);
+        let enabled = default_enabled_features(&manifest.features);
+
+        assert_eq!(
+            select_binary(&manifest, &enabled, Some("cli"))
+                .unwrap()
+                .name,
+            "cli"
+        );
+        assert_eq!(
+            select_binary(&manifest, &enabled, None).unwrap().name,
+            "gui"
+        );
+        let error = select_binary(&manifest, &enabled, Some("missing"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cli, gui"));
+
+        let manifest = package(&["dep/feat"], vec![target("gui", &["dep"])]);
+        let enabled = default_enabled_features(&manifest.features);
+        assert_eq!(
+            select_binary(&manifest, &enabled, None).unwrap().name,
+            "gui"
+        );
+    }
 }

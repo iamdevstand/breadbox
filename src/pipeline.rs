@@ -272,8 +272,14 @@ fn cargo_command(config: &BuildConfig, subcommand: &str) -> Command {
     command
 }
 
+fn cargo_build_command(config: &BuildConfig) -> Command {
+    let mut command = cargo_command(config, "build");
+    command.arg("--bin").arg(&config.manifest.binary_name);
+    command
+}
+
 fn cargo_build(config: &BuildConfig) -> Result<()> {
-    execute(&mut cargo_command(config, "build")).with_context(|| "cargo build failed")
+    execute(&mut cargo_build_command(config)).with_context(|| "cargo build failed")
 }
 
 fn cargo_test(config: &BuildConfig) -> Result<()> {

@@ -243,6 +243,7 @@ pub(crate) fn config_summary(config: &BuildConfig, mode: ConfigSummaryMode) {
     field("root", config.project_root.display());
     field("out-dir", config.out_dir.display());
     field("version", &config.manifest.version);
+    field("bin", &config.manifest.binary_name);
     field("profile", &config.profile);
     field("locked", if config.locked { "yes" } else { "no" });
     field("tests", config.test_mode);

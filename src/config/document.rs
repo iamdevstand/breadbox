@@ -38,7 +38,7 @@ impl ConfigDocument {
             .cloned()
             .unwrap_or_else(|| toml::Value::Table(Default::default()));
         if let toml::Value::Table(ref mut entries) = table {
-            for key in ["profile", "out-dir"] {
+            for key in ["profile", "out-dir", "bin"] {
                 if let Some(value) = entries.get_mut(key) {
                     interpolation::expand_build_settings(
                         value,
@@ -113,6 +113,7 @@ profile = "${var:prof}"
             ResolvedBuildSettings {
                 profile: "dev".into(),
                 out_dir: "dist".into(),
+                bin: None,
             }
         );
     }

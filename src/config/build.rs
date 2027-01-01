@@ -14,6 +14,7 @@ pub(crate) const DEFAULT_OUT_DIR: &str = "dist";
 pub(crate) struct BuildSettings {
     profile: Option<String>,
     out_dir: Option<PathBuf>,
+    bin: Option<String>,
 }
 
 /// Validated build settings with defaults applied.
@@ -21,6 +22,7 @@ pub(crate) struct BuildSettings {
 pub(crate) struct ResolvedBuildSettings {
     pub(crate) profile: String,
     pub(crate) out_dir: PathBuf,
+    pub(crate) bin: Option<String>,
 }
 
 impl BuildSettings {
@@ -55,9 +57,24 @@ impl BuildSettings {
             bail!("build.out-dir must not contain newlines");
         }
 
+        let bin = self
+            .bin
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        if bin.as_deref().is_some_and(|value| {
+            value
+                .chars()
+                .any(|character| matches!(character, '\n' | '\r'))
+        }) {
+            bail!("build.bin must not contain newlines");
+        }
+
         Ok(ResolvedBuildSettings {
             profile: profile.to_string(),
             out_dir: out_dir.to_path_buf(),
+            bin,
         })
     }
 }
@@ -80,6 +97,7 @@ mod tests {
             ResolvedBuildSettings {
                 profile: "release".into(),
                 out_dir: "dist".into(),
+                bin: None,
             }
         );
         assert_eq!(section, empty);
@@ -87,13 +105,15 @@ mod tests {
 
     #[test]
     fn configured_values_are_used() {
-        let settings = parse("[build]\nprofile = \"dev\"\nout-dir = \"artifacts\"\n")
-            .unwrap()
-            .resolve()
-            .unwrap();
+        let settings =
+            parse("[build]\nprofile = \"dev\"\nout-dir = \"artifacts\"\nbin = \"demo\"\n")
+                .unwrap()
+                .resolve()
+                .unwrap();
 
         assert_eq!(settings.profile, "dev");
         assert_eq!(settings.out_dir, PathBuf::from("artifacts"));
+        assert_eq!(settings.bin.as_deref(), Some("demo"));
     }
 
     #[test]
@@ -119,6 +139,15 @@ mod tests {
             .unwrap();
 
         assert_eq!(settings.out_dir, PathBuf::from(" a "));
+
+        let settings = parse("[build]\nbin = \"  \"\n").unwrap().resolve().unwrap();
+        assert_eq!(settings.bin, None);
+
+        let settings = parse("[build]\nbin = \" demo \"\n")
+            .unwrap()
+            .resolve()
+            .unwrap();
+        assert_eq!(settings.bin.as_deref(), Some("demo"));
     }
 
     #[test]
@@ -136,6 +165,13 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("build.out-dir must not contain newlines"));
+
+        let error = parse("[build]\nbin = \"de\\nmo\"\n")
+            .unwrap()
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("build.bin must not contain newlines"));
     }
 
     #[test]

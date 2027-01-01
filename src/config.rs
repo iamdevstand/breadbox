@@ -145,6 +145,7 @@ mod tests {
             crate::config::build::ResolvedBuildSettings {
                 profile: "dev".into(),
                 out_dir: "artifacts".into(),
+                bin: None,
             }
         );
     }
