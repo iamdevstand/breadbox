@@ -38,15 +38,13 @@ impl ConfigDocument {
             .cloned()
             .unwrap_or_else(|| toml::Value::Table(Default::default()));
         if let toml::Value::Table(ref mut entries) = table {
-            for key in ["profile", "out-dir", "bin"] {
-                if let Some(value) = entries.get_mut(key) {
-                    interpolation::expand_build_settings(
-                        value,
-                        &self.value,
-                        &format!("{}.build.{key}", self.root_label()),
-                    )
-                    .with_context(|| format!("cannot interpolate [build] in {}", self.display()))?;
-                }
+            for (key, value) in entries.iter_mut() {
+                interpolation::expand_build_settings(
+                    value,
+                    &self.value,
+                    &format!("{}.build.{key}", self.root_label()),
+                )
+                .with_context(|| format!("cannot interpolate [build] in {}", self.display()))?;
             }
         }
         table
@@ -84,6 +82,7 @@ impl ConfigDocument {
 mod tests {
     use tempfile::tempdir;
 
+    use super::super::ResolvedCargoFeatures;
     use super::super::build::ResolvedBuildSettings;
     use super::*;
 
@@ -114,6 +113,7 @@ profile = "${var:prof}"
                 profile: "dev".into(),
                 out_dir: "dist".into(),
                 bin: None,
+                cargo_features: ResolvedCargoFeatures::default(),
             }
         );
     }

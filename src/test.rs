@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::arch::Arch;
-use crate::build_config::BuildConfig;
+use crate::build_config::{BuildConfig, ResolvedCargoFeatures};
 use crate::cargo_manifest::CargoManifest;
 use crate::clippy_gate::ClippyMode;
 use crate::config::BreadboxConfig;
@@ -87,6 +87,7 @@ fn build_config_with(breadbox: BreadboxConfig) -> BuildConfig {
         keep_temp: false,
         test_mode: TestMode::default(),
         clippy_mode: ClippyMode::default(),
+        cargo_features: ResolvedCargoFeatures::default(),
     }
 }
 

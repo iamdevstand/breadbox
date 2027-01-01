@@ -1,5 +1,3 @@
-//! Fully resolved build inputs.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -9,6 +7,7 @@ use crate::cargo_manifest::CargoManifest;
 use crate::cli::PathArgs;
 use crate::clippy_gate::ClippyMode;
 use crate::config::BreadboxConfig;
+pub(crate) use crate::config::ResolvedCargoFeatures;
 use crate::formats::Format;
 use crate::install::ResolvedInstall;
 use crate::output;
@@ -16,9 +15,6 @@ use crate::project::ProjectSnapshot;
 use crate::test_gate::TestMode;
 
 /// Resolved configuration for one `breadbox build`/doctor-style build run.
-///
-/// Constructed via [`BuildConfig::resolve`], which loads config/manifest data,
-/// validates selected formats and resolves install inputs for the target OS.
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
     pub project_root: PathBuf,
@@ -36,13 +32,10 @@ pub struct BuildConfig {
     pub keep_temp: bool,
     pub test_mode: TestMode,
     pub clippy_mode: ClippyMode,
+    pub cargo_features: ResolvedCargoFeatures,
 }
 
 impl BuildConfig {
-    /// Resolves and validates a build configuration from CLI arguments.
-    ///
-    /// This reads Cargo/Breadbox metadata, enforces format allowlists and format
-    /// manifest requirements, applies CLI gate overrides and resolves install files.
     pub fn resolve(
         paths: &PathArgs,
         formats: &[Format],
@@ -58,6 +51,8 @@ impl BuildConfig {
         crate::formats::validate_manifest(&snapshot.manifest, &formats)?;
         let test_mode = test_mode.unwrap_or(breadbox.tests.mode);
         let clippy_mode = clippy_mode.unwrap_or(breadbox.clippy.mode);
+        let build_settings = breadbox.build.resolve()?;
+        let cargo_features = build_settings.cargo_features;
         let install =
             ResolvedInstall::resolve(&breadbox.install, &formats, &snapshot.paths.project_root)?;
         breadbox.validate(&formats, &snapshot.paths.project_root)?;
@@ -78,6 +73,7 @@ impl BuildConfig {
             keep_temp,
             test_mode,
             clippy_mode,
+            cargo_features,
         })
     }
 

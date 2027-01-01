@@ -4,8 +4,8 @@
 //! - `config:` reads values from the current config (excluding `variables`).
 //! - `manifest:` reads Cargo manifest-derived values.
 //! - `build:` reads resolved build values (profile, arch, paths). While resolving
-//!   `[build]` settings (`profile`, `out-dir`, `bin`), `manifest:` and `build:` tokens
-//!   are unavailable. Only `var:` and `config:` tokens work there.
+//!   `[build]` settings, `manifest:` and `build:` tokens are unavailable. Only
+//!   `var:` and `config:` tokens work there.
 //! - `var:` reads from top-level `[variables]`.
 //!
 //! Whole-string tokens preserve typed TOML values. Embedded tokens stringify.
@@ -393,7 +393,7 @@ fn resolve_manifest(key: &str, context: &ExpansionContext) -> Result<toml::Value
 }
 
 fn resolve_build(key: &str, context: &ExpansionContext) -> Result<toml::Value> {
-    if context.bootstrap && matches!(key, "profile" | "out-dir" | "binary-path") {
+    if context.bootstrap {
         bail!("build:{key} cannot be used while resolving [build] settings");
     }
     let snapshot = snapshot(context)?;
@@ -1138,7 +1138,7 @@ out-dir = "out/${var:prof}"
 
     #[test]
     fn build_settings_bootstrap_rejects_snapshot_dependent_tokens() {
-        let raw = parse("[build]\nprofile = \"${build:arch}\"\n");
+        let raw = parse("[build]\nfeatures = [\"${build:arch}\"]\n");
         let mut build = raw.get("build").unwrap().clone();
 
         let error = format!(
@@ -1146,7 +1146,7 @@ out-dir = "out/${var:prof}"
             expand_build_settings(&mut build, &raw, "breadbox.toml").unwrap_err()
         );
 
-        assert!(error.contains("interpolation requires project metadata"));
+        assert!(error.contains("cannot be used while resolving [build] settings"));
     }
 
     #[test]

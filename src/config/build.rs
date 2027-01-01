@@ -1,20 +1,67 @@
-//! `[build]` config section.
-
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde::Deserialize;
+
+use crate::validation::Validation;
 
 pub(crate) const DEFAULT_PROFILE: &str = "release";
 pub(crate) const DEFAULT_OUT_DIR: &str = "dist";
 
+fn default_true() -> bool {
+    true
+}
+
 /// Build settings from `breadbox.toml`.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct BuildSettings {
     profile: Option<String>,
     out_dir: Option<PathBuf>,
     bin: Option<String>,
+    features: Vec<String>,
+    #[serde(default = "default_true")]
+    default_features: bool,
+    all_features: bool,
+}
+
+impl Default for BuildSettings {
+    fn default() -> Self {
+        Self {
+            profile: None,
+            out_dir: None,
+            bin: None,
+            features: Vec::new(),
+            default_features: true,
+            all_features: false,
+        }
+    }
+}
+
+/// Validated Cargo feature selection.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ResolvedCargoFeatures {
+    pub(crate) features: Vec<String>,
+    pub(crate) no_default_features: bool,
+    pub(crate) all_features: bool,
+}
+
+impl ResolvedCargoFeatures {
+    pub(crate) fn display(&self) -> String {
+        if self.all_features {
+            return "all".to_string();
+        }
+        let mut parts = Vec::new();
+        if !self.no_default_features {
+            parts.push("default".to_string());
+        }
+        parts.extend(self.features.iter().cloned());
+        if parts.is_empty() {
+            "<none>".to_string()
+        } else {
+            parts.join(" + ")
+        }
+    }
 }
 
 /// Validated build settings with defaults applied.
@@ -23,6 +70,7 @@ pub(crate) struct ResolvedBuildSettings {
     pub(crate) profile: String,
     pub(crate) out_dir: PathBuf,
     pub(crate) bin: Option<String>,
+    pub(crate) cargo_features: ResolvedCargoFeatures,
 }
 
 impl BuildSettings {
@@ -31,6 +79,8 @@ impl BuildSettings {
     }
 
     pub(crate) fn resolve(&self) -> Result<ResolvedBuildSettings> {
+        let mut validation = Validation::new();
+
         let profile = self
             .profile
             .as_deref()
@@ -41,7 +91,7 @@ impl BuildSettings {
             .chars()
             .any(|character| matches!(character, '\n' | '\r'))
         {
-            bail!("build.profile must not contain newlines");
+            validation.push(anyhow::anyhow!("build.profile must not contain newlines"));
         }
 
         let out_dir = self
@@ -54,7 +104,7 @@ impl BuildSettings {
             .chars()
             .any(|character| matches!(character, '\n' | '\r'))
         {
-            bail!("build.out-dir must not contain newlines");
+            validation.push(anyhow::anyhow!("build.out-dir must not contain newlines"));
         }
 
         let bin = self
@@ -68,13 +118,58 @@ impl BuildSettings {
                 .chars()
                 .any(|character| matches!(character, '\n' | '\r'))
         }) {
-            bail!("build.bin must not contain newlines");
+            validation.push(anyhow::anyhow!("build.bin must not contain newlines"));
         }
+
+        if self.all_features {
+            if !self.features.is_empty() {
+                validation.push(anyhow::anyhow!(
+                    "build.all-features cannot be combined with explicit build features"
+                ));
+            }
+            if !self.default_features {
+                validation.push(anyhow::anyhow!(
+                    "build.all-features cannot be combined with default-features = false"
+                ));
+            }
+        }
+
+        let mut seen = std::collections::BTreeSet::new();
+        let mut features = Vec::new();
+        for feature in &self.features {
+            let feature = feature.trim().to_string();
+            if feature.is_empty() {
+                validation.push(anyhow::anyhow!("build feature names must not be empty"));
+                continue;
+            }
+            if feature.chars().any(char::is_whitespace) || feature.contains(',') {
+                validation.push(anyhow::anyhow!(
+                    "build feature '{feature}' contains invalid characters"
+                ));
+                continue;
+            }
+            if seen.insert(feature.clone()) {
+                features.push(feature);
+            }
+        }
+
+        validation.finish()?;
+
+        let cargo_features = ResolvedCargoFeatures {
+            features: if self.all_features {
+                Vec::new()
+            } else {
+                features
+            },
+            no_default_features: !self.default_features,
+            all_features: self.all_features,
+        };
 
         Ok(ResolvedBuildSettings {
             profile: profile.to_string(),
             out_dir: out_dir.to_path_buf(),
             bin,
+            cargo_features,
         })
     }
 }
@@ -98,6 +193,7 @@ mod tests {
                 profile: "release".into(),
                 out_dir: "dist".into(),
                 bin: None,
+                cargo_features: ResolvedCargoFeatures::default(),
             }
         );
         assert_eq!(section, empty);
@@ -130,14 +226,12 @@ mod tests {
             .unwrap()
             .resolve()
             .unwrap();
-
         assert_eq!(settings.out_dir, PathBuf::from("dist"));
 
         let settings = parse("[build]\nout-dir = \" a \"\n")
             .unwrap()
             .resolve()
             .unwrap();
-
         assert_eq!(settings.out_dir, PathBuf::from(" a "));
 
         let settings = parse("[build]\nbin = \"  \"\n").unwrap().resolve().unwrap();
@@ -180,5 +274,80 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("unknown field"));
+    }
+
+    #[test]
+    fn features_resolve_without_duplicates() {
+        let settings = parse("[build]\nfeatures = [\"a\", \"b\", \"a\"]\n")
+            .unwrap()
+            .resolve()
+            .unwrap();
+        assert_eq!(settings.cargo_features.features, vec!["a", "b"]);
+        assert!(!settings.cargo_features.no_default_features);
+        assert_eq!(settings.cargo_features.display(), "default + a + b");
+    }
+
+    #[test]
+    fn all_features_alone_is_allowed() {
+        let settings = parse("[build]\nall-features = true\n")
+            .unwrap()
+            .resolve()
+            .unwrap();
+        assert!(settings.cargo_features.all_features);
+        assert!(settings.cargo_features.features.is_empty());
+        assert_eq!(settings.cargo_features.display(), "all");
+    }
+
+    #[test]
+    fn all_features_rejects_explicit_features() {
+        let err = parse("[build]\nall-features = true\nfeatures=[\"x\"]\n")
+            .unwrap()
+            .resolve()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cannot be combined with explicit build features"));
+    }
+
+    #[test]
+    fn all_features_rejects_disabled_default_features() {
+        let err = parse("[build]\nall-features = true\ndefault-features = false\n")
+            .unwrap()
+            .resolve()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cannot be combined with default-features = false"));
+    }
+
+    #[test]
+    fn default_features_can_be_disabled() {
+        let settings = parse("[build]\ndefault-features = false\nfeatures = [\"gui\"]\n")
+            .unwrap()
+            .resolve()
+            .unwrap();
+        assert!(settings.cargo_features.no_default_features);
+        assert_eq!(settings.cargo_features.display(), "gui");
+
+        let settings = parse("[build]\ndefault-features = false\n")
+            .unwrap()
+            .resolve()
+            .unwrap();
+        assert_eq!(settings.cargo_features.display(), "<none>");
+    }
+
+    #[test]
+    fn invalid_feature_names_are_rejected() {
+        let err = parse("[build]\nfeatures = [\"\"]\n")
+            .unwrap()
+            .resolve()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("must not be empty"));
+
+        let err = parse("[build]\nfeatures = [\"a,b\"]\n")
+            .unwrap()
+            .resolve()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid characters"));
     }
 }

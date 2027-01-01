@@ -245,6 +245,7 @@ pub(crate) fn config_summary(config: &BuildConfig, mode: ConfigSummaryMode) {
     field("version", &config.manifest.version);
     field("bin", &config.manifest.binary_name);
     field("profile", &config.profile);
+    field("features", config.cargo_features.display());
     field("locked", if config.locked { "yes" } else { "no" });
     field("tests", config.test_mode);
     field("clippy", config.clippy_mode);

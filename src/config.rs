@@ -13,7 +13,9 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
-pub(crate) use build::BuildSettings;
+#[cfg(test)]
+use build::ResolvedBuildSettings;
+pub(crate) use build::{BuildSettings, ResolvedCargoFeatures};
 pub(crate) use document::ConfigDocument;
 
 use crate::clippy_gate::ClippyConfig;
@@ -142,10 +144,11 @@ mod tests {
 
         assert_eq!(
             config.build.resolve().unwrap(),
-            crate::config::build::ResolvedBuildSettings {
+            ResolvedBuildSettings {
                 profile: "dev".into(),
                 out_dir: "artifacts".into(),
                 bin: None,
+                cargo_features: ResolvedCargoFeatures::default(),
             }
         );
     }

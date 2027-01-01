@@ -263,6 +263,17 @@ fn cargo_command(config: &BuildConfig, subcommand: &str) -> Command {
     if config.locked {
         command.arg("--locked");
     }
+    if config.cargo_features.no_default_features {
+        command.arg("--no-default-features");
+    }
+    if config.cargo_features.all_features {
+        command.arg("--all-features");
+    }
+    if !config.cargo_features.features.is_empty() {
+        command
+            .arg("--features")
+            .arg(config.cargo_features.features.join(","));
+    }
     command
         .arg("--manifest-path")
         .arg(&config.manifest_path)

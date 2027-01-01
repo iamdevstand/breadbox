@@ -47,6 +47,7 @@ impl InfoArgs {
 
         output::section("Build");
         info_field("profile", &snapshot.profile);
+        info_field("features", config.build.resolve()?.cargo_features.display());
         info_field("tests", config.tests.mode);
         info_field("clippy", config.clippy.mode);
         info_field("output dir", snapshot.out_dir.display());
