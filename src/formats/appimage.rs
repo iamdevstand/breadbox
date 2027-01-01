@@ -1,9 +1,11 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::arch::Arch;
 use crate::build_config::BuildConfig;
@@ -21,7 +23,6 @@ use crate::validation::Validation;
 use super::util;
 
 const WGET: Dependency = Dependency::tool_with_message("wget", "Install wget");
-const SHA256SUM: Dependency = Dependency::tool_with_message("sha256sum", "Install coreutils");
 const LINUXDEPLOY_RELEASE: &str = "1-alpha-20251107-1";
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -74,7 +75,7 @@ pub(crate) const SPEC: Format = Format {
     install_targets: &[install::TARGET],
     validate_config: Some(validate_config),
     build: build_appimage,
-    dependencies: &[WGET, SHA256SUM],
+    dependencies: &[WGET],
     ..Format::DEFAULT
 };
 
@@ -410,15 +411,25 @@ fn root_icon_filename(icon: &str, extension: &str) -> Result<String> {
 }
 
 fn verify_sha256(path: &Path, expected: &str) -> Result<()> {
-    let output = Command::new("sha256sum")
-        .arg(path)
-        .output()
-        .with_context(|| format!("cannot checksum {}", path.display()))?;
-    if !output.status.success() {
-        bail!("sha256sum failed for {}", path.display());
+    let mut file =
+        fs::File::open(path).with_context(|| format!("cannot checksum {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .with_context(|| format!("cannot checksum {}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let actual = stdout.split_whitespace().next().unwrap_or_default();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut actual = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        actual.push(HEX[(byte >> 4) as usize] as char);
+        actual.push(HEX[(byte & 0xf) as usize] as char);
+    }
     if actual != expected {
         bail!("linuxdeploy checksum mismatch: expected {expected}, got {actual}");
     }
@@ -450,7 +461,10 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use super::{Config, appimage_arch, linuxdeploy_digest, resolve_output, root_icon_filename};
+    use super::{
+        Config, appimage_arch, linuxdeploy_digest, resolve_output, root_icon_filename,
+        verify_sha256,
+    };
     use crate::arch::Arch;
 
     #[test]
@@ -507,6 +521,28 @@ mod tests {
         };
         let error = missing.validate(root.path()).unwrap_err().to_string();
         assert!(error.contains("formats.appimage.libraries file does not exist"));
+    }
+
+    #[test]
+    fn verify_sha256_checks_streamed_file_contents() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("linuxdeploy");
+        fs::write(&path, b"abc").unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        verify_sha256(&path, abc).unwrap();
+
+        let large = vec![b'a'; 200_000];
+        fs::write(&path, &large).unwrap();
+        let streaming = "2287d207f24a941ff3b56c04c8a25ad56b63e3023207b3bb5b4ac0c9869d74be";
+        verify_sha256(&path, streaming).unwrap();
+
+        let error = verify_sha256(&path, abc).unwrap_err().to_string();
+        assert!(error.contains("linuxdeploy checksum mismatch: expected"));
+        assert!(error.contains(streaming));
+
+        let missing = temp.path().join("missing");
+        let error = verify_sha256(&missing, abc).unwrap_err().to_string();
+        assert!(error.contains("cannot checksum"));
     }
 
     #[test]
