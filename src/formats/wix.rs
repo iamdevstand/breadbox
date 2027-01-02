@@ -4,6 +4,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
+use quick_xml::escape::escape as xml_escape;
+use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, Event};
+use quick_xml::writer::Writer;
 use serde::Deserialize;
 
 use crate::arch::Arch;
@@ -330,103 +333,163 @@ fn package_wxs(
         .wix
         .dialog_image_path(&config.project_root)?;
 
-    let mut xml = String::new();
-    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml.push_str("<Wix xmlns=\"http://wixtoolset.org/schemas/v4/wxs\" xmlns:ui=\"http://wixtoolset.org/schemas/v4/wxs/ui\">\n");
-    xml.push_str("  <Package\n");
-    xml.push_str(&format!("    Name=\"{}\"\n", xml_attr(app_name)));
-    xml.push_str(&format!("    Manufacturer=\"{}\"\n", xml_attr(publisher)));
-    xml.push_str(&format!(
-        "    Version=\"{}\"\n",
-        xml_attr(&msi_version(&config.manifest.version)?)
-    ));
-    xml.push_str(&format!("    UpgradeCode=\"{}\"\n", xml_attr(app_id)));
-    xml.push_str("    Compressed=\"yes\"\n");
-    xml.push_str(&format!(
-        "    Scope=\"{}\"\n",
-        wix_package_scope(config.breadbox.windows.install_scope())
-    ));
-    xml.push_str("  >\n");
-    xml.push_str(
-        "    <MajorUpgrade DowngradeErrorMessage=\"A newer version is already installed.\" />\n",
+    let version = msi_version(&config.manifest.version)?;
+    let icon_source = icon.display().to_string();
+    let mut xml = WxsWriter::new();
+    xml.declaration()?;
+    xml.start(
+        0,
+        "Wix",
+        &[
+            ("xmlns", "http://wixtoolset.org/schemas/v4/wxs"),
+            ("xmlns:ui", "http://wixtoolset.org/schemas/v4/wxs/ui"),
+        ],
+    )?;
+    xml.start_multiline(
+        2,
+        "Package",
+        &[
+            ("Name", app_name),
+            ("Manufacturer", publisher),
+            ("Version", &version),
+            ("UpgradeCode", app_id),
+            ("Compressed", "yes"),
+            (
+                "Scope",
+                wix_package_scope(config.breadbox.windows.install_scope()),
+            ),
+        ],
     );
-    xml.push_str("    <MediaTemplate EmbedCab=\"yes\" CompressionLevel=\"high\" />\n");
-    xml.push_str(&format!(
-        "    <Icon Id=\"AppIcon.ico\" SourceFile=\"{}\" />\n",
-        xml_attr(&icon.display().to_string())
-    ));
-    xml.push_str("    <Property Id=\"ARPPRODUCTICON\" Value=\"AppIcon.ico\" />\n");
+    xml.empty(
+        4,
+        "MajorUpgrade",
+        &[(
+            "DowngradeErrorMessage",
+            "A newer version is already installed.",
+        )],
+    );
+    xml.empty(
+        4,
+        "MediaTemplate",
+        &[("EmbedCab", "yes"), ("CompressionLevel", "high")],
+    );
+    xml.empty(
+        4,
+        "Icon",
+        &[("Id", "AppIcon.ico"), ("SourceFile", &icon_source)],
+    );
+    xml.empty(
+        4,
+        "Property",
+        &[("Id", "ARPPRODUCTICON"), ("Value", "AppIcon.ico")],
+    );
     if let Some(homepage) = config.breadbox.homepage() {
-        xml.push_str(&format!(
-            "    <Property Id=\"ARPHELPLINK\" Value=\"{}\" />\n",
-            xml_attr(homepage)
-        ));
-        xml.push_str(&format!(
-            "    <Property Id=\"ARPURLINFOABOUT\" Value=\"{}\" />\n",
-            xml_attr(homepage)
-        ));
+        xml.empty(4, "Property", &[("Id", "ARPHELPLINK"), ("Value", homepage)]);
+        xml.empty(
+            4,
+            "Property",
+            &[("Id", "ARPURLINFOABOUT"), ("Value", homepage)],
+        );
     }
-    xml.push_str("    <Property Id=\"DISABLEADVTSHORTCUTS\" Value=\"1\" />\n");
-    xml.push_str(&format!(
-        "    <Property Id=\"ApplicationFolderName\" Value=\"{}\" />\n",
-        xml_attr(app_name)
-    ));
-    if has_license {
-        xml.push_str("    <ui:WixUI Id=\"WixUI_Mondo\" />\n");
-    } else {
-        xml.push_str("    <ui:WixUI Id=\"WixUI_FeatureTree\" />\n");
+    xml.empty(
+        4,
+        "Property",
+        &[("Id", "DISABLEADVTSHORTCUTS"), ("Value", "1")],
+    );
+    xml.empty(
+        4,
+        "Property",
+        &[("Id", "ApplicationFolderName"), ("Value", app_name)],
+    );
+    xml.empty(
+        4,
+        "ui:WixUI",
+        &[(
+            "Id",
+            if has_license {
+                "WixUI_Mondo"
+            } else {
+                "WixUI_FeatureTree"
+            },
+        )],
+    );
+    xml.empty(
+        4,
+        "Property",
+        &[("Id", "WIXUI_INSTALLDIR"), ("Value", "APPLICATIONFOLDER")],
+    );
+    if let Some(license) = &license {
+        xml.empty(
+            4,
+            "WixVariable",
+            &[
+                ("Id", "WixUILicenseRtf"),
+                ("Value", &license.display().to_string()),
+            ],
+        );
     }
-    xml.push_str("    <Property Id=\"WIXUI_INSTALLDIR\" Value=\"APPLICATIONFOLDER\" />\n");
-    if let Some(license) = license {
-        xml.push_str(&format!(
-            "    <WixVariable Id=\"WixUILicenseRtf\" Value=\"{}\" />\n",
-            xml_attr(&license.display().to_string())
-        ));
+    if let Some(banner) = &banner {
+        xml.empty(
+            4,
+            "WixVariable",
+            &[
+                ("Id", "WixUIBannerBmp"),
+                ("Value", &banner.display().to_string()),
+            ],
+        );
     }
-    if let Some(banner) = banner {
-        xml.push_str(&format!(
-            "    <WixVariable Id=\"WixUIBannerBmp\" Value=\"{}\" />\n",
-            xml_attr(&banner.display().to_string())
-        ));
+    if let Some(dialog) = &dialog {
+        xml.empty(
+            4,
+            "WixVariable",
+            &[
+                ("Id", "WixUIDialogBmp"),
+                ("Value", &dialog.display().to_string()),
+            ],
+        );
     }
-    if let Some(dialog) = dialog {
-        xml.push_str(&format!(
-            "    <WixVariable Id=\"WixUIDialogBmp\" Value=\"{}\" />\n",
-            xml_attr(&dialog.display().to_string())
-        ));
-    }
-    xml.push('\n');
+    xml.raw("\n");
 
-    xml.push_str(&directory_tree(
+    xml.raw(&directory_tree(
         config.arch,
         app_name,
         config.breadbox.windows.install_scope(),
         files,
     )?);
-    xml.push_str("    <StandardDirectory Id=\"ProgramMenuFolder\">\n");
-    xml.push_str(&format!(
-        "      <Directory Id=\"ApplicationProgramsFolder\" Name=\"{}\" />\n",
-        xml_attr(app_name)
-    ));
-    xml.push_str("    </StandardDirectory>\n");
-    xml.push_str("    <StandardDirectory Id=\"DesktopFolder\" />\n\n");
+    xml.start(4, "StandardDirectory", &[("Id", "ProgramMenuFolder")])?;
+    xml.empty(
+        6,
+        "Directory",
+        &[("Id", "ApplicationProgramsFolder"), ("Name", app_name)],
+    );
+    xml.end(4, "StandardDirectory")?;
+    xml.empty(4, "StandardDirectory", &[("Id", "DesktopFolder")]);
+    xml.raw("\n");
 
-    // Install format marker detection (generic)
     let marker_subkey =
         crate::windows::registry::install_marker_subkey(app_name, config.breadbox.publisher());
-    xml.push_str(&marker_search_xml(&marker_subkey)?);
-    // Avoid blocking MSI upgrades/reinstalls. Only block when marker exists and this is not an MSI-managed install.
-    xml.push_str(
-        "    <Launch Condition=\"Installed OR WIX_UPGRADE_DETECTED OR NOT OTHER_INSTALL_FORMAT OR OTHER_INSTALL_FORMAT ~= &quot;wix&quot;\" ",
+    xml.raw(&marker_search_xml(&marker_subkey)?);
+    xml.empty(
+        4,
+        "Launch",
+        &[
+            (
+                "Condition",
+                "Installed OR WIX_UPGRADE_DETECTED OR NOT OTHER_INSTALL_FORMAT OR OTHER_INSTALL_FORMAT ~= \"wix\"",
+            ),
+            (
+                "Message",
+                "A different installer format for [ProductName] is already installed. Please uninstall it before installing this version.",
+            ),
+        ],
     );
-    xml.push_str("Message=\"A different installer format for [ProductName] is already installed. Please uninstall it before installing this version.\" />\n\n");
-    xml.push_str(&runtime_checks_xml(
+    xml.raw("\n");
+    xml.raw(&runtime_checks_xml(
         config.arch,
         &crate::components::windows_runtime_checks(&config.breadbox, &config.formats)?,
     )?);
 
-    // Files
-    xml.push_str(&file_components_xml(
+    xml.raw(&file_components_xml(
         config.arch,
         app_id,
         files,
@@ -434,7 +497,6 @@ fn package_wxs(
         config.breadbox.windows.install_scope(),
     )?);
 
-    // User profile cleanup
     let cleanup = user_profile_cleanup_xml(
         config.arch,
         app_id,
@@ -443,60 +505,63 @@ fn package_wxs(
         config.breadbox.windows.install_scope(),
     )?;
     for group in cleanup.values() {
-        xml.push_str(group);
+        xml.raw(group);
     }
 
-    // Registry
-    xml.push_str(&registry_components_xml(config.arch, registry, features)?);
+    xml.raw(&registry_components_xml(config.arch, registry, features)?);
 
-    // Environment
     let environment_groups = environment_components_xml(
         config.arch,
         app_id,
         environment,
         features,
         config.breadbox.windows.install_scope(),
-    );
+    )?;
     for group in environment_groups.values() {
-        xml.push_str(group);
+        xml.raw(group);
     }
 
-    // Shortcuts
     let start_menu_shortcut = config.breadbox.windows.allow_start_menu_shortcut();
     let desktop_shortcut = config.breadbox.windows.allow_desktop_shortcut();
-    xml.push_str(&shortcuts_xml(
+    xml.raw(&shortcuts_xml(
         app_name,
         publisher,
         exe_name,
         start_menu_shortcut,
         desktop_shortcut,
-    ));
+    )?);
 
-    // Feature
-    xml.push_str(&format!(
-        "    <Feature Id=\"MainFeature\" Title=\"{}\" Level=\"1\" Display=\"expand\" ConfigurableDirectory=\"APPLICATIONFOLDER\">\n",
-        xml_attr(app_name)
-    ));
+    xml.start(
+        4,
+        "Feature",
+        &[
+            ("Id", "MainFeature"),
+            ("Title", app_name),
+            ("Level", "1"),
+            ("Display", "expand"),
+            ("ConfigurableDirectory", "APPLICATIONFOLDER"),
+        ],
+    )?;
     if files
         .iter()
         .any(|file| canonical_feature(file.feature.as_deref(), features).is_none())
     {
-        xml.push_str("      <ComponentGroupRef Id=\"InstallFiles\" />\n");
+        xml.empty(6, "ComponentGroupRef", &[("Id", "InstallFiles")]);
     }
     if registry
         .iter()
         .any(|entry| canonical_feature(entry.feature(), features).is_none())
     {
-        xml.push_str("      <ComponentGroupRef Id=\"RegistryEntries\" />\n");
+        xml.empty(6, "ComponentGroupRef", &[("Id", "RegistryEntries")]);
     }
     if cleanup.get(&None).is_some_and(|group| !group.is_empty()) {
-        xml.push_str("      <ComponentGroupRef Id=\"RemoveUserFolders\" />\n");
+        xml.empty(6, "ComponentGroupRef", &[("Id", "RemoveUserFolders")]);
     }
     if environment_groups
         .get(&None)
         .is_some_and(|group| !group.is_empty())
     {
-        xml.push_str("      <ComponentGroupRef Id=\"EnvironmentEntries\" />\n");
+        xml.empty(6, "ComponentGroupRef", &[("Id", "EnvironmentEntries")]);
     }
     for (feature_id, feature) in features {
         let has_files = files.iter().any(|file| {
@@ -506,74 +571,99 @@ fn package_wxs(
             .iter()
             .any(|entry| canonical_feature(entry.feature(), features) == Some(feature_id.as_str()));
         let level = if feature.default_enabled() { 1 } else { 4 };
-        let mut opening = format!(
-            "      <Feature Id=\"{}\" Title=\"{}\" Level=\"{}\" AllowAdvertise=\"no\"",
-            feature_element_id(feature_id),
-            xml_attr(feature.title()),
-            level
-        );
+        let mut attrs = vec![
+            ("Id", feature_element_id(feature_id)),
+            ("Title", feature.title().to_string()),
+            ("Level", level.to_string()),
+            ("AllowAdvertise", "no".to_string()),
+        ];
         if let Some(description) = feature.description() {
-            opening.push_str(&format!(" Description=\"{}\"", xml_attr(description)));
+            attrs.push(("Description", description.to_string()));
         }
-        opening.push_str(">\n");
-        xml.push_str(&opening);
+        let attr_refs: Vec<(&str, &str)> = attrs
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        xml.start(6, "Feature", &attr_refs)?;
         if has_files {
-            xml.push_str(&format!(
-                "        <ComponentGroupRef Id=\"{}\" />\n",
-                feature_file_group_id(feature_id)
-            ));
+            xml.empty(
+                8,
+                "ComponentGroupRef",
+                &[("Id", &feature_file_group_id(feature_id))],
+            );
         }
         if has_registry {
-            xml.push_str(&format!(
-                "        <ComponentGroupRef Id=\"{}\" />\n",
-                feature_registry_group_id(feature_id)
-            ));
+            xml.empty(
+                8,
+                "ComponentGroupRef",
+                &[("Id", &feature_registry_group_id(feature_id))],
+            );
         }
         if cleanup
             .get(&Some(feature_id.clone()))
             .is_some_and(|group| !group.is_empty())
         {
-            xml.push_str(&format!(
-                "        <ComponentGroupRef Id=\"{}\" />\n",
-                feature_cleanup_group_id(feature_id)
-            ));
+            xml.empty(
+                8,
+                "ComponentGroupRef",
+                &[("Id", &feature_cleanup_group_id(feature_id))],
+            );
         }
         if environment_groups
             .get(&Some(feature_id.clone()))
             .is_some_and(|group| !group.is_empty())
         {
-            xml.push_str(&format!(
-                "        <ComponentGroupRef Id=\"{}\" />\n",
-                feature_environment_group_id(feature_id)
-            ));
+            xml.empty(
+                8,
+                "ComponentGroupRef",
+                &[("Id", &feature_environment_group_id(feature_id))],
+            );
         }
-        xml.push_str("      </Feature>\n");
+        xml.end(6, "Feature")?;
     }
 
     if start_menu_shortcut {
-        xml.push_str("      <Feature Id=\"StartMenuShortcutsFeature\" Title=\"Start Menu Shortcut\" Level=\"1\" AllowAdvertise=\"no\">\n");
-        xml.push_str("        <ComponentRef Id=\"ApplicationShortcuts\" />\n");
-        xml.push_str("      </Feature>\n");
+        xml.start(
+            6,
+            "Feature",
+            &[
+                ("Id", "StartMenuShortcutsFeature"),
+                ("Title", "Start Menu Shortcut"),
+                ("Level", "1"),
+                ("AllowAdvertise", "no"),
+            ],
+        )?;
+        xml.empty(8, "ComponentRef", &[("Id", "ApplicationShortcuts")]);
+        xml.end(6, "Feature")?;
     }
     if desktop_shortcut {
-        xml.push_str("      <Feature Id=\"DesktopShortcutFeature\" Title=\"Desktop Shortcut\" Level=\"4\" AllowAdvertise=\"no\">\n");
-        xml.push_str("        <ComponentRef Id=\"DesktopShortcut\" />\n");
-        xml.push_str("      </Feature>\n");
+        xml.start(
+            6,
+            "Feature",
+            &[
+                ("Id", "DesktopShortcutFeature"),
+                ("Title", "Desktop Shortcut"),
+                ("Level", "4"),
+                ("AllowAdvertise", "no"),
+            ],
+        )?;
+        xml.empty(8, "ComponentRef", &[("Id", "DesktopShortcut")]);
+        xml.end(6, "Feature")?;
     }
-    xml.push_str("    </Feature>\n");
+    xml.end(4, "Feature")?;
 
     if !has_license {
-        xml.push_str(no_license_ui_xml(config.breadbox.windows.install_scope()));
+        xml.raw(no_license_ui_xml(config.breadbox.windows.install_scope()));
     }
-    xml.push_str(&choose_scope_ui_xml(
+    xml.raw(&choose_scope_ui_xml(
         config.arch,
         config.breadbox.windows.install_scope(),
         has_license,
     ));
 
-    xml.push_str("  </Package>\n");
-    xml.push_str("</Wix>\n");
-    Ok(xml)
+    xml.end(2, "Package")?;
+    xml.end(0, "Wix")?;
+    Ok(xml.finish())
 }
 fn msi_version(version: &str) -> Result<String> {
     let core = version.split(['-', '+']).next().unwrap_or(version);
@@ -747,46 +837,61 @@ fn directory_tree(
         }
     }
 
-    let mut out = String::new();
+    let mut xml = WxsWriter::new();
     for (root, dirs) in &by_root {
         let node = tree_node(dirs);
         match root {
             InstallRoot::App => {
-                out.push_str(&format!(
-                    "    <StandardDirectory Id=\"{}\">\n",
-                    install_scope_id(scope, arch)
-                ));
-                out.push_str(&format!(
-                    "      <Directory Id=\"APPLICATIONFOLDER\" Name=\"{}\">\n",
-                    xml_attr(app_name)
-                ));
-                render_tree(*root, &node, Path::new(""), &mut out);
-                out.push_str("      </Directory>\n");
-                out.push_str("    </StandardDirectory>\n\n");
+                xml.start(
+                    4,
+                    "StandardDirectory",
+                    &[("Id", install_scope_id(scope, arch))],
+                )?;
+                xml.start(
+                    6,
+                    "Directory",
+                    &[("Id", "APPLICATIONFOLDER"), ("Name", app_name)],
+                )?;
+                render_tree(*root, &node, Path::new(""), &mut xml)?;
+                xml.end(6, "Directory")?;
+                xml.end(4, "StandardDirectory")?;
+                xml.raw("\n");
             }
             InstallRoot::UserProfile => {
-                out.push_str("    <Directory Id=\"TARGETDIR\" Name=\"SourceDir\">\n");
-                out.push_str("      <Directory Id=\"BREADBOX_USERPROFILE\">\n");
-                render_tree(*root, &node, Path::new(""), &mut out);
-                out.push_str("      </Directory>\n");
-                out.push_str("    </Directory>\n\n");
+                xml.start(
+                    4,
+                    "Directory",
+                    &[("Id", "TARGETDIR"), ("Name", "SourceDir")],
+                )?;
+                xml.start(6, "Directory", &[("Id", "BREADBOX_USERPROFILE")])?;
+                render_tree(*root, &node, Path::new(""), &mut xml)?;
+                xml.end(6, "Directory")?;
+                xml.end(4, "Directory")?;
+                xml.raw("\n");
             }
             _ => {
-                out.push_str(&format!(
-                    "    <StandardDirectory Id=\"{}\">\n",
-                    root_directory_id(*root)
-                ));
-                render_tree(*root, &node, Path::new(""), &mut out);
-                out.push_str("    </StandardDirectory>\n\n");
+                xml.start(4, "StandardDirectory", &[("Id", root_directory_id(*root))])?;
+                render_tree(*root, &node, Path::new(""), &mut xml)?;
+                xml.end(4, "StandardDirectory")?;
+                xml.raw("\n");
             }
         }
     }
     if by_root.contains_key(&InstallRoot::UserProfile) {
-        out.push_str(
-            "    <SetProperty Id=\"BREADBOX_USERPROFILE\" Value=\"[%USERPROFILE]\" Before=\"CostFinalize\" Sequence=\"both\" Condition=\"NOT BREADBOX_USERPROFILE AND %USERPROFILE\" />\n\n",
+        xml.empty(
+            4,
+            "SetProperty",
+            &[
+                ("Id", "BREADBOX_USERPROFILE"),
+                ("Value", "[%USERPROFILE]"),
+                ("Before", "CostFinalize"),
+                ("Sequence", "both"),
+                ("Condition", "NOT BREADBOX_USERPROFILE AND %USERPROFILE"),
+            ],
         );
+        xml.raw("\n");
     }
-    Ok(out)
+    Ok(xml.finish())
 }
 
 #[derive(Default)]
@@ -811,18 +916,15 @@ fn tree_node(dirs: &BTreeSet<PathBuf>) -> TreeNode {
     root
 }
 
-fn render_tree(root: InstallRoot, node: &TreeNode, path: &Path, out: &mut String) {
+fn render_tree(root: InstallRoot, node: &TreeNode, path: &Path, xml: &mut WxsWriter) -> Result<()> {
     for (name, child) in &node.children {
         let child_path = path.join(name);
         let id = dir_id(root, &child_path);
-        out.push_str(&format!(
-            "        <Directory Id=\"{}\" Name=\"{}\">\n",
-            id,
-            xml_attr(name)
-        ));
-        render_tree(root, child, &child_path, out);
-        out.push_str("        </Directory>\n");
+        xml.start(8, "Directory", &[("Id", &id), ("Name", name)])?;
+        render_tree(root, child, &child_path, xml)?;
+        xml.end(8, "Directory")?;
     }
+    Ok(())
 }
 
 fn root_directory_id(root: InstallRoot) -> &'static str {
@@ -863,14 +965,14 @@ fn dir_id(root: InstallRoot, path: &Path) -> String {
 fn component_condition(
     condition: InstallFileCondition,
     scope: crate::windows::config::InstallScope,
-) -> Option<String> {
+) -> Option<&'static str> {
     if scope != crate::windows::config::InstallScope::Choose {
         return None;
     }
     match condition {
         InstallFileCondition::Any => None,
-        InstallFileCondition::User => Some(xml_attr("NOT ALLUSERS = \"1\"")),
-        InstallFileCondition::Admin => Some(xml_attr("ALLUSERS = \"1\"")),
+        InstallFileCondition::User => Some("NOT ALLUSERS = \"1\""),
+        InstallFileCondition::Admin => Some("ALLUSERS = \"1\""),
     }
 }
 
@@ -889,7 +991,7 @@ fn file_components_xml(
         groups.entry(key).or_default().push(file);
     }
 
-    let mut out = String::new();
+    let mut xml = WxsWriter::new();
     for (group, entries) in &groups {
         let group_id = if group == "__main__" {
             "InstallFiles".to_string()
@@ -897,13 +999,10 @@ fn file_components_xml(
             feature_file_group_id(group)
         };
 
-        out.push_str(&format!("    <ComponentGroup Id=\"{}\">\n", group_id));
+        xml.start(4, "ComponentGroup", &[("Id", &group_id)])?;
         for entry in entries {
             let file = &entry.common;
             let root = entry.root;
-            let condition = component_condition(entry.condition, scope)
-                .map(|condition| format!(" Condition=\"{condition}\""))
-                .unwrap_or_default();
             let dest = windows_install::normalize_destination(&file.destination, &file.id)?;
             match file.kind {
                 InstallSourceKind::File => {
@@ -913,25 +1012,18 @@ fn file_components_xml(
                         anyhow!("install file '{}' has invalid filename", file.id)
                     })?;
                     let key = component_resource_key(root, &dest);
-                    let comp_id = stable_component_id("Cmp", &key);
-                    let file_id = stable_component_id("Fil", &key);
-                    let guid = component_guid(app_id, root, &key, scope);
-                    out.push_str(&format!(
-                        "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"{}\" Bitness=\"{}\"{condition}>\n",
-                        comp_id,
-                        dir_ref,
-                        guid,
-                        bitness_attr(arch)
-                    ));
-                    out.push_str(&user_profile_keypath(root, app_id, &key, scope));
-                    out.push_str(&format!(
-                        "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\"{} />\n",
-                        file_id,
-                        xml_attr(&file.source.display().to_string()),
-                        xml_attr(file_name),
-                        file_keypath_attr(root, scope)
-                    ));
-                    out.push_str("      </Component>\n");
+                    write_file_component(
+                        &mut xml,
+                        arch,
+                        app_id,
+                        root,
+                        &key,
+                        &dir_ref,
+                        &file.source.display().to_string(),
+                        file_name,
+                        entry.condition,
+                        scope,
+                    )?;
                 }
                 InstallSourceKind::Dir => {
                     let base_dest = dest;
@@ -952,29 +1044,66 @@ fn file_components_xml(
                                 anyhow!("install file '{}' has invalid filename", file.id)
                             })?;
                         let key = component_resource_key(root, &final_dest);
-                        let comp_id = stable_component_id("Cmp", &key);
-                        let file_id = stable_component_id("Fil", &key);
-                        let guid = component_guid(app_id, root, &key, scope);
-                        out.push_str(&format!(
-                            "      <Component Id=\"{}\" Directory=\"{}\" Guid=\"{}\" Bitness=\"{}\"{condition}>\n",
-                            comp_id, dir_ref, guid, bitness_attr(arch)
-                        ));
-                        out.push_str(&user_profile_keypath(root, app_id, &key, scope));
-                        out.push_str(&format!(
-                            "        <File Id=\"{}\" Source=\"{}\" Name=\"{}\"{} />\n",
-                            file_id,
-                            xml_attr(&src.display().to_string()),
-                            xml_attr(file_name),
-                            file_keypath_attr(root, scope)
-                        ));
-                        out.push_str("      </Component>\n");
+                        write_file_component(
+                            &mut xml,
+                            arch,
+                            app_id,
+                            root,
+                            &key,
+                            &dir_ref,
+                            &src.display().to_string(),
+                            file_name,
+                            entry.condition,
+                            scope,
+                        )?;
                     }
                 }
             }
         }
-        out.push_str("    </ComponentGroup>\n\n");
+        xml.end(4, "ComponentGroup")?;
+        xml.raw("\n");
     }
-    Ok(out)
+    Ok(xml.finish())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_file_component(
+    xml: &mut WxsWriter,
+    arch: Arch,
+    app_id: &str,
+    root: InstallRoot,
+    key: &str,
+    dir_ref: &str,
+    source: &str,
+    file_name: &str,
+    condition: InstallFileCondition,
+    scope: InstallScope,
+) -> Result<()> {
+    let comp_id = stable_component_id("Cmp", key);
+    let file_id = stable_component_id("Fil", key);
+    let guid = component_guid(app_id, root, key, scope);
+    let mut attrs = vec![
+        ("Id", comp_id.as_str()),
+        ("Directory", dir_ref),
+        ("Guid", guid.as_str()),
+        ("Bitness", bitness_attr(arch)),
+    ];
+    if let Some(condition) = component_condition(condition, scope) {
+        attrs.push(("Condition", condition));
+    }
+    xml.start(6, "Component", &attrs)?;
+    write_user_profile_keypath(xml, root, app_id, key, scope);
+    let mut file_attrs = vec![
+        ("Id", file_id.as_str()),
+        ("Source", source),
+        ("Name", file_name),
+    ];
+    if !is_user_profile_component(root, scope) {
+        file_attrs.push(("KeyPath", "yes"));
+    }
+    xml.empty(8, "File", &file_attrs);
+    xml.end(6, "Component")?;
+    Ok(())
 }
 
 fn component_resource_key(root: InstallRoot, dest: &Path) -> String {
@@ -990,22 +1119,30 @@ fn is_user_profile_component(root: InstallRoot, scope: InstallScope) -> bool {
     root.is_user_scope() || scope == InstallScope::User
 }
 
-fn user_profile_keypath(root: InstallRoot, app_id: &str, key: &str, scope: InstallScope) -> String {
+fn write_user_profile_keypath(
+    xml: &mut WxsWriter,
+    root: InstallRoot,
+    app_id: &str,
+    key: &str,
+    scope: InstallScope,
+) {
     if !is_user_profile_component(root, scope) {
-        return String::new();
+        return;
     }
     let name = stable_component_id("Value", key);
-    format!(
-        "        <RegistryValue Root=\"HKCU\" Key=\"Software\\Breadbox\\UserInstall\\{app_id}\" Name=\"{name}\" Value=\"1\" Type=\"integer\" KeyPath=\"yes\" />\n"
-    )
-}
-
-fn file_keypath_attr(root: InstallRoot, scope: InstallScope) -> &'static str {
-    if is_user_profile_component(root, scope) {
-        ""
-    } else {
-        " KeyPath=\"yes\""
-    }
+    let key_path = format!("Software\\Breadbox\\UserInstall\\{app_id}");
+    xml.empty(
+        8,
+        "RegistryValue",
+        &[
+            ("Root", "HKCU"),
+            ("Key", &key_path),
+            ("Name", &name),
+            ("Value", "1"),
+            ("Type", "integer"),
+            ("KeyPath", "yes"),
+        ],
+    );
 }
 
 fn component_guid(app_id: &str, root: InstallRoot, key: &str, scope: InstallScope) -> String {
@@ -1077,9 +1214,7 @@ fn user_profile_cleanup_xml(
     for (feature, root, path) in dirs {
         by_feature.entry(feature).or_default().push((root, path));
     }
-    let condition = component_condition(InstallFileCondition::User, scope)
-        .map(|condition| format!(" Condition=\"{condition}\""))
-        .unwrap_or_default();
+    let condition = component_condition(InstallFileCondition::User, scope);
 
     let mut out = BTreeMap::new();
     for (feature, mut paths) in by_feature {
@@ -1088,7 +1223,8 @@ fn user_profile_cleanup_xml(
             Some(feature_id) => feature_cleanup_group_id(feature_id),
             None => "RemoveUserFolders".to_string(),
         };
-        let mut xml = format!("    <ComponentGroup Id=\"{}\">\n", group_id);
+        let mut xml = WxsWriter::new();
+        xml.start(4, "ComponentGroup", &[("Id", &group_id)])?;
         for (root, path) in paths {
             let dir_ref = dir_id(root, &path);
             let key = format!(
@@ -1099,20 +1235,23 @@ fn user_profile_cleanup_xml(
             let comp_id = stable_component_id("RmfCmp", &key);
             let guid = component_guid(app_id, root, &key, scope);
             let rmf_id = stable_component_id("Rmf", &key);
-            xml.push_str(&format!(
-                "      <Component Id=\"{comp_id}\" Directory=\"{}\" Guid=\"{}\" Bitness=\"{}\"{condition}>\n",
-                dir_ref,
-                guid,
-                bitness_attr(arch)
-            ));
-            xml.push_str(&user_profile_keypath(root, app_id, &key, scope));
-            xml.push_str(&format!(
-                "        <RemoveFolder Id=\"{rmf_id}\" On=\"uninstall\" />\n"
-            ));
-            xml.push_str("      </Component>\n");
+            let mut attrs = vec![
+                ("Id", comp_id.as_str()),
+                ("Directory", dir_ref.as_str()),
+                ("Guid", guid.as_str()),
+                ("Bitness", bitness_attr(arch)),
+            ];
+            if let Some(condition) = condition {
+                attrs.push(("Condition", condition));
+            }
+            xml.start(6, "Component", &attrs)?;
+            write_user_profile_keypath(&mut xml, root, app_id, &key, scope);
+            xml.empty(8, "RemoveFolder", &[("Id", &rmf_id), ("On", "uninstall")]);
+            xml.end(6, "Component")?;
         }
-        xml.push_str("    </ComponentGroup>\n\n");
-        out.insert(feature, xml);
+        xml.end(4, "ComponentGroup")?;
+        xml.raw("\n");
+        out.insert(feature, xml.finish());
     }
     Ok(out)
 }
@@ -1144,7 +1283,7 @@ fn environment_components_xml(
     entries: &[windows_environment::ResolvedEnvironmentEntry],
     features: &BTreeMap<String, WindowsFeature>,
     scope: InstallScope,
-) -> BTreeMap<Option<String>, String> {
+) -> Result<BTreeMap<Option<String>, String>> {
     let mut by_feature: BTreeMap<
         Option<String>,
         Vec<&windows_environment::ResolvedEnvironmentEntry>,
@@ -1160,7 +1299,8 @@ fn environment_components_xml(
             Some(feature_id) => feature_environment_group_id(feature_id),
             None => "EnvironmentEntries".to_string(),
         };
-        let mut xml = format!("    <ComponentGroup Id=\"{}\">\n", group_id);
+        let mut xml = WxsWriter::new();
+        xml.start(4, "ComponentGroup", &[("Id", &group_id)])?;
         for entry in items {
             let key = format!(
                 "env:{}:{}:{}:{}:{}",
@@ -1193,33 +1333,54 @@ fn environment_components_xml(
                     "yes",
                 ),
             };
-            let condition = component_condition(entry.condition, scope)
-                .map(|condition| format!(" Condition=\"{condition}\""))
-                .unwrap_or_default();
             let part = if entry.is_path() {
                 entry.part.as_str()
             } else {
                 "all"
             };
-            xml.push_str(&format!(
-                "      <Component Id=\"{comp_id}\" Directory=\"APPLICATIONFOLDER\" Guid=\"{guid}\" Bitness=\"{}\"{condition}>\n",
-                bitness_attr(arch)
-            ));
-            xml.push_str(&format!(
-                "        <RegistryValue Root=\"{keypath_root}\" Key=\"{}\" Name=\"{value_id}\" Value=\"1\" Type=\"integer\" KeyPath=\"yes\" />\n",
-                xml_attr(&keypath_key)
-            ));
-            xml.push_str(&format!(
-                "        <Environment Id=\"{env_id}\" Name=\"{}\" Value=\"{}\" Part=\"{part}\" Action=\"set\" Permanent=\"no\" System=\"{system}\" />\n",
-                xml_attr(&entry.name),
-                xml_attr(&windows_environment::wix_value(&entry.value))
-            ));
-            xml.push_str("      </Component>\n");
+            let mut attrs = vec![
+                ("Id", comp_id.as_str()),
+                ("Directory", "APPLICATIONFOLDER"),
+                ("Guid", guid.as_str()),
+                ("Bitness", bitness_attr(arch)),
+            ];
+            if let Some(condition) = component_condition(entry.condition, scope) {
+                attrs.push(("Condition", condition));
+            }
+            xml.start(6, "Component", &attrs)?;
+            xml.empty(
+                8,
+                "RegistryValue",
+                &[
+                    ("Root", keypath_root),
+                    ("Key", &keypath_key),
+                    ("Name", &value_id),
+                    ("Value", "1"),
+                    ("Type", "integer"),
+                    ("KeyPath", "yes"),
+                ],
+            );
+            let env_value = windows_environment::wix_value(&entry.value);
+            xml.empty(
+                8,
+                "Environment",
+                &[
+                    ("Id", &env_id),
+                    ("Name", &entry.name),
+                    ("Value", &env_value),
+                    ("Part", part),
+                    ("Action", "set"),
+                    ("Permanent", "no"),
+                    ("System", system),
+                ],
+            );
+            xml.end(6, "Component")?;
         }
-        xml.push_str("    </ComponentGroup>\n\n");
-        out.insert(feature, xml);
+        xml.end(4, "ComponentGroup")?;
+        xml.raw("\n");
+        out.insert(feature, xml.finish());
     }
-    out
+    Ok(out)
 }
 
 fn registry_components_xml(
@@ -1238,7 +1399,7 @@ fn registry_components_xml(
         groups.entry(key).or_default().push((index, entry));
     }
 
-    let mut out = String::new();
+    let mut xml = WxsWriter::new();
     for (group, entries) in &groups {
         let group_id = if group == "__main__" {
             "RegistryEntries".to_string()
@@ -1246,38 +1407,38 @@ fn registry_components_xml(
             feature_registry_group_id(group)
         };
 
-        out.push_str(&format!("    <ComponentGroup Id=\"{}\">\n", group_id));
+        xml.start(4, "ComponentGroup", &[("Id", &group_id)])?;
         for (index, entry) in entries {
             let comp_id = format!("Reg_{index}");
             let bitness = registry_bitness_attr(arch, entry.root)?;
-            let permanent_attr = if registry_uninstall_removes(entry) {
-                ""
-            } else {
-                " Permanent=\"yes\""
-            };
-            out.push_str(&format!(
-                "      <Component Id=\"{}\" Directory=\"APPLICATIONFOLDER\" Guid=\"*\" Bitness=\"{}\"{}>\n",
-                comp_id, bitness, permanent_attr
-            ));
-            out.push_str(&registry_value_xml(entry, true)?);
-            out.push_str("      </Component>\n");
+            let mut attrs = vec![
+                ("Id", comp_id.as_str()),
+                ("Directory", "APPLICATIONFOLDER"),
+                ("Guid", "*"),
+                ("Bitness", bitness),
+            ];
+            if !registry_uninstall_removes(entry) {
+                attrs.push(("Permanent", "yes"));
+            }
+            xml.start(6, "Component", &attrs)?;
+            write_registry_value_xml(&mut xml, entry, true)?;
+            xml.end(6, "Component")?;
         }
-        out.push_str("    </ComponentGroup>\n\n");
+        xml.end(4, "ComponentGroup")?;
+        xml.raw("\n");
     }
-    Ok(out)
+    Ok(xml.finish())
 }
 
-fn registry_value_xml(entry: &RegistryValue, key_path: bool) -> Result<String> {
+fn write_registry_value_xml(
+    xml: &mut WxsWriter,
+    entry: &RegistryValue,
+    key_path: bool,
+) -> Result<()> {
     validate_registry_flags("registry value", entry)?;
     let root = wix_root(entry.root);
-    let key = xml_attr(&entry.subkey);
-    let name_attr = match &entry.name {
-        Some(name) => format!(" Name=\"{}\"", xml_attr(name)),
-        None => String::new(),
-    };
-    let key_path_attr = if key_path { " KeyPath=\"yes\"" } else { "" };
+    let key = entry.subkey.as_str();
     let (ty, value) = wix_registry_value(entry)?;
-    let mut out = String::new();
     let has_delete_key = entry
         .flags
         .iter()
@@ -1292,34 +1453,42 @@ fn registry_value_xml(entry: &RegistryValue, key_path: bool) -> Result<String> {
         .any(|f| matches!(f, RegistryFlag::UninsDeleteKey));
 
     if has_delete_key {
-        out.push_str(&format!(
-            "        <RemoveRegistryKey Root=\"{}\" Key=\"{}\" Action=\"removeOnInstall\" />\n",
-            root, key
-        ));
+        xml.empty(
+            8,
+            "RemoveRegistryKey",
+            &[("Root", root), ("Key", key), ("Action", "removeOnInstall")],
+        );
     }
     if has_unins_delete_key {
-        out.push_str(&format!(
-            "        <RemoveRegistryKey Root=\"{}\" Key=\"{}\" Action=\"removeOnUninstall\" />\n",
-            root, key
-        ));
+        xml.empty(
+            8,
+            "RemoveRegistryKey",
+            &[
+                ("Root", root),
+                ("Key", key),
+                ("Action", "removeOnUninstall"),
+            ],
+        );
     }
     if has_delete_value {
-        out.push_str(&format!(
-            "        <RemoveRegistryValue Root=\"{}\" Key=\"{}\"{} />\n",
-            root, key, name_attr
-        ));
+        let mut attrs = vec![("Root", root), ("Key", key)];
+        if let Some(name) = &entry.name {
+            attrs.push(("Name", name));
+        }
+        xml.empty(8, "RemoveRegistryValue", &attrs);
     }
 
-    out.push_str(&format!(
-        "        <RegistryValue Root=\"{}\" Key=\"{}\"{} Type=\"{}\" Value=\"{}\"{} />\n",
-        root,
-        key,
-        name_attr,
-        ty,
-        xml_attr(&value),
-        key_path_attr
-    ));
-    Ok(out)
+    let mut attrs = vec![("Root", root), ("Key", key)];
+    if let Some(name) = &entry.name {
+        attrs.push(("Name", name));
+    }
+    attrs.push(("Type", ty));
+    attrs.push(("Value", &value));
+    if key_path {
+        attrs.push(("KeyPath", "yes"));
+    }
+    xml.empty(8, "RegistryValue", &attrs);
+    Ok(())
 }
 
 fn wix_registry_value(entry: &RegistryValue) -> Result<(&'static str, String)> {
@@ -1392,22 +1561,30 @@ fn stable_hash(value: &str) -> u64 {
 }
 
 fn marker_search_xml(marker_subkey: &str) -> Result<String> {
-    let mut out = String::new();
-    out.push_str("    <Property Id=\"OTHER_INSTALL_FORMAT\">\n");
-    out.push_str(&format!(
-        "      <RegistrySearch Id=\"FindOtherFormatHklm\" Root=\"HKLM\" Key=\"{}\" Name=\"InstallFormat\" Type=\"raw\" />\n",
-        xml_attr(marker_subkey)
-    ));
-    out.push_str(&format!(
-        "      <RegistrySearch Id=\"FindOtherFormatHkcu\" Root=\"HKCU\" Key=\"{}\" Name=\"InstallFormat\" Type=\"raw\" />\n",
-        xml_attr(marker_subkey)
-    ));
-    out.push_str("    </Property>\n");
-    Ok(out)
+    let mut xml = WxsWriter::new();
+    xml.start(4, "Property", &[("Id", "OTHER_INSTALL_FORMAT")])?;
+    for (id, root) in [
+        ("FindOtherFormatHklm", "HKLM"),
+        ("FindOtherFormatHkcu", "HKCU"),
+    ] {
+        xml.empty(
+            6,
+            "RegistrySearch",
+            &[
+                ("Id", id),
+                ("Root", root),
+                ("Key", marker_subkey),
+                ("Name", "InstallFormat"),
+                ("Type", "raw"),
+            ],
+        );
+    }
+    xml.end(4, "Property")?;
+    Ok(xml.finish())
 }
 
 fn runtime_checks_xml(arch: Arch, checks: &[RuntimeCheck]) -> Result<String> {
-    let mut out = String::new();
+    let mut xml = WxsWriter::new();
     for (index, check) in checks.iter().enumerate() {
         let mut conditions = Vec::new();
         for (probe_index, probe) in check.probes.iter().enumerate() {
@@ -1417,20 +1594,30 @@ fn runtime_checks_xml(arch: Arch, checks: &[RuntimeCheck]) -> Result<String> {
                 Some(reject) => format!("({property} AND {property} <> \"{reject}\")"),
                 None => property.clone(),
             });
-            out.push_str(&format!(
-                "    <Property Id=\"{property}\">\n      <RegistrySearch Id=\"Search{property}\" Root=\"{}\" Key=\"{}\" Name=\"{}\" Type=\"raw\" Bitness=\"{bitness}\" />\n    </Property>\n",
-                wix_root(probe.root),
-                xml_attr(&probe.subkey),
-                xml_attr(&probe.name),
-            ));
+            xml.start(4, "Property", &[("Id", &property)])?;
+            xml.empty(
+                6,
+                "RegistrySearch",
+                &[
+                    ("Id", &format!("Search{property}")),
+                    ("Root", wix_root(probe.root)),
+                    ("Key", &probe.subkey),
+                    ("Name", &probe.name),
+                    ("Type", "raw"),
+                    ("Bitness", bitness),
+                ],
+            );
+            xml.end(4, "Property")?;
         }
-        out.push_str(&format!(
-            "    <Launch Condition=\"{}\" Message=\"{}\" />\n",
-            xml_attr(&format!("Installed OR {}", conditions.join(" OR "))),
-            xml_attr(&escape_msi_formatted(&check.message))
-        ));
+        let condition = format!("Installed OR {}", conditions.join(" OR "));
+        let message = escape_msi_formatted(&check.message);
+        xml.empty(
+            4,
+            "Launch",
+            &[("Condition", &condition), ("Message", &message)],
+        );
     }
-    Ok(out)
+    Ok(xml.finish())
 }
 
 fn shortcuts_xml(
@@ -1439,46 +1626,171 @@ fn shortcuts_xml(
     exe_name: &str,
     start_menu_shortcut: bool,
     desktop_shortcut: bool,
-) -> String {
-    let mut out = String::new();
+) -> Result<String> {
+    let mut xml = WxsWriter::new();
+    let target = format!("[APPLICATIONFOLDER]bin\\{exe_name}");
+    let key = format!("Software\\{publisher}\\{app_name}");
     if start_menu_shortcut {
-        out.push_str("    <Component Id=\"ApplicationShortcuts\" Directory=\"ApplicationProgramsFolder\" Guid=\"*\">\n");
-        out.push_str(&format!(
-            "      <Shortcut Id=\"StartMenuShortcut\" Name=\"{}\" Target=\"[APPLICATIONFOLDER]bin\\{}\" WorkingDirectory=\"APPLICATIONFOLDER\" Icon=\"AppIcon.ico\" IconIndex=\"0\" Advertise=\"no\" />\n",
-            xml_attr(app_name), xml_attr(exe_name)
-        ));
-        out.push_str("      <RemoveFolder Id=\"CleanStartMenu\" Directory=\"ApplicationProgramsFolder\" On=\"uninstall\" />\n");
-        out.push_str(&format!(
-            "      <RegistryValue Root=\"HKCU\" Key=\"Software\\{}\\{}\" Name=\"StartMenuShortcut\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" />\n",
-            xml_attr(publisher), xml_attr(app_name)
-        ));
-        out.push_str("    </Component>\n\n");
+        xml.start(
+            4,
+            "Component",
+            &[
+                ("Id", "ApplicationShortcuts"),
+                ("Directory", "ApplicationProgramsFolder"),
+                ("Guid", "*"),
+            ],
+        )?;
+        xml.empty(
+            6,
+            "Shortcut",
+            &[
+                ("Id", "StartMenuShortcut"),
+                ("Name", app_name),
+                ("Target", &target),
+                ("WorkingDirectory", "APPLICATIONFOLDER"),
+                ("Icon", "AppIcon.ico"),
+                ("IconIndex", "0"),
+                ("Advertise", "no"),
+            ],
+        );
+        xml.empty(
+            6,
+            "RemoveFolder",
+            &[
+                ("Id", "CleanStartMenu"),
+                ("Directory", "ApplicationProgramsFolder"),
+                ("On", "uninstall"),
+            ],
+        );
+        xml.empty(
+            6,
+            "RegistryValue",
+            &[
+                ("Root", "HKCU"),
+                ("Key", &key),
+                ("Name", "StartMenuShortcut"),
+                ("Type", "integer"),
+                ("Value", "1"),
+                ("KeyPath", "yes"),
+            ],
+        );
+        xml.end(4, "Component")?;
+        xml.raw("\n");
     }
 
     if desktop_shortcut {
-        out.push_str(
-            "    <Component Id=\"DesktopShortcut\" Directory=\"DesktopFolder\" Guid=\"*\">\n",
+        xml.start(
+            4,
+            "Component",
+            &[
+                ("Id", "DesktopShortcut"),
+                ("Directory", "DesktopFolder"),
+                ("Guid", "*"),
+            ],
+        )?;
+        xml.empty(
+            6,
+            "Shortcut",
+            &[
+                ("Id", "DesktopShortcutLink"),
+                ("Name", app_name),
+                ("Target", &target),
+                ("WorkingDirectory", "APPLICATIONFOLDER"),
+                ("Icon", "AppIcon.ico"),
+                ("IconIndex", "0"),
+                ("Advertise", "no"),
+            ],
         );
-        out.push_str(&format!(
-            "      <Shortcut Id=\"DesktopShortcutLink\" Name=\"{}\" Target=\"[APPLICATIONFOLDER]bin\\{}\" WorkingDirectory=\"APPLICATIONFOLDER\" Icon=\"AppIcon.ico\" IconIndex=\"0\" Advertise=\"no\" />\n",
-            xml_attr(app_name), xml_attr(exe_name)
-        ));
-        out.push_str(&format!(
-            "      <RegistryValue Root=\"HKCU\" Key=\"Software\\{}\\{}\" Name=\"DesktopShortcut\" Type=\"integer\" Value=\"1\" KeyPath=\"yes\" />\n",
-            xml_attr(publisher), xml_attr(app_name)
-        ));
-        out.push_str("    </Component>\n\n");
+        xml.empty(
+            6,
+            "RegistryValue",
+            &[
+                ("Root", "HKCU"),
+                ("Key", &key),
+                ("Name", "DesktopShortcut"),
+                ("Type", "integer"),
+                ("Value", "1"),
+                ("KeyPath", "yes"),
+            ],
+        );
+        xml.end(4, "Component")?;
+        xml.raw("\n");
     }
-    out
+    Ok(xml.finish())
 }
 
-fn xml_attr(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+struct WxsWriter(Writer<Vec<u8>>);
+
+impl WxsWriter {
+    fn new() -> Self {
+        Self(Writer::new(Vec::new()))
+    }
+
+    fn declaration(&mut self) -> Result<()> {
+        self.0
+            .write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
+        self.newline();
+        Ok(())
+    }
+
+    fn start_multiline(&mut self, indent: usize, name: &str, attrs: &[(&str, &str)]) {
+        self.indent(indent);
+        self.raw(&format!("<{name}\n"));
+        for (key, value) in attrs {
+            self.indent(indent + 2);
+            self.raw(&format!("{key}=\"{}\"\n", xml_escape(*value)));
+        }
+        self.indent(indent);
+        self.raw(">\n");
+    }
+
+    fn start(&mut self, indent: usize, name: &str, attrs: &[(&str, &str)]) -> Result<()> {
+        self.indent(indent);
+        self.0.write_event(Event::Start(Self::tag(name, attrs)))?;
+        self.newline();
+        Ok(())
+    }
+
+    fn empty(&mut self, indent: usize, name: &str, attrs: &[(&str, &str)]) {
+        self.indent(indent);
+        let tag = Self::tag(name, attrs);
+        let out = self.0.get_mut();
+        out.push(b'<');
+        out.extend_from_slice(tag.as_ref().as_bytes());
+        out.extend_from_slice(b" />\n");
+    }
+
+    fn end(&mut self, indent: usize, name: &str) -> Result<()> {
+        self.indent(indent);
+        self.0.write_event(Event::End(BytesEnd::new(name)))?;
+        self.newline();
+        Ok(())
+    }
+
+    fn raw(&mut self, text: &str) {
+        self.0.get_mut().extend_from_slice(text.as_bytes());
+    }
+
+    fn tag<'a>(name: &'a str, attrs: &[(&str, &str)]) -> BytesStart<'a> {
+        let mut tag = BytesStart::new(name);
+        for (key, value) in attrs {
+            tag.push_attribute((*key, *value));
+        }
+        tag
+    }
+
+    fn indent(&mut self, spaces: usize) {
+        const INDENT: &str = "                                ";
+        self.raw(&INDENT[..spaces.min(INDENT.len())]);
+    }
+
+    fn newline(&mut self) {
+        self.0.get_mut().push(b'\n');
+    }
+
+    fn finish(self) -> String {
+        String::from_utf8(self.0.into_inner()).expect("quick-xml writes valid UTF-8")
+    }
 }
 
 fn resolve_optional_file(
@@ -1569,6 +1881,7 @@ fn sanitize_id(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::install::CommonResolvedInstallFile;
+    use crate::windows::registry::RegistryProbe;
 
     fn entry(
         root: InstallRoot,
@@ -1875,7 +2188,8 @@ mod tests {
             &entries,
             &features,
             InstallScope::Choose,
-        );
+        )
+        .unwrap();
         let group = choose.get(&Some("add_to_path".to_string())).unwrap();
         assert!(group.contains(&format!(
             "<ComponentGroup Id=\"{}\">",
@@ -1898,7 +2212,8 @@ mod tests {
             &entries[1..],
             &features,
             InstallScope::Machine,
-        );
+        )
+        .unwrap();
         assert!(
             machine
                 .get(&Some("add_to_path".to_string()))
@@ -2025,5 +2340,104 @@ mod tests {
             escape_msi_formatted("https://example.com/%20download [PROP]"),
             "https://example.com/%20download [\\[]PROP[\\]]"
         );
+    }
+
+    #[test]
+    fn wxs_writer_produces_well_formed_escaped_xml() {
+        let special = "A & B <C> \"D\" 'E'";
+        let mut xml = WxsWriter::new();
+        xml.declaration().unwrap();
+        xml.start(
+            0,
+            "Wix",
+            &[("xmlns", "http://wixtoolset.org/schemas/v4/wxs")],
+        )
+        .unwrap();
+        xml.start_multiline(2, "Package", &[("Name", special)]);
+        xml.empty(
+            4,
+            "Property",
+            &[("Id", "P"), ("Value", special), ("Return", "\r")],
+        );
+        xml.end(2, "Package").unwrap();
+        xml.end(0, "Wix").unwrap();
+        let output = xml.finish();
+        for entity in ["&amp;", "&lt;", "&gt;", "&quot;", "&apos;", "&#13;"] {
+            assert!(output.contains(entity), "missing {entity} in {output}");
+        }
+
+        let mut reader = quick_xml::Reader::from_str(&output);
+        let mut values = Vec::new();
+        loop {
+            match reader.read_event().unwrap() {
+                Event::Start(tag) | Event::Empty(tag) => {
+                    for attr in tag.attributes() {
+                        let attr = attr.unwrap();
+                        if matches!(attr.key.as_ref(), "Name" | "Value") {
+                            values.push(
+                                attr.normalized_value(quick_xml::XmlVersion::Explicit1_0)
+                                    .unwrap()
+                                    .into_owned(),
+                            );
+                        }
+                    }
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        assert_eq!(values, vec![special, special]);
+    }
+
+    #[test]
+    fn generated_xml_fragments_are_well_formed() {
+        let special = r#"A & <B> "C" 'D'"#;
+        let marker = marker_search_xml(special).unwrap();
+        let checks = runtime_checks_xml(
+            Arch::X86_64,
+            &[RuntimeCheck {
+                message: format!("Need {special}"),
+                probes: vec![RegistryProbe {
+                    root: RegistryRoot::Hklm64,
+                    subkey: special.into(),
+                    name: special.into(),
+                    reject: None,
+                }],
+            }],
+        )
+        .unwrap();
+        let shortcuts = shortcuts_xml(special, special, "app.exe", true, true).unwrap();
+        let registry = registry_components_xml(
+            Arch::X86_64,
+            &[RegistryValue {
+                root: RegistryRoot::Hklm64,
+                subkey: special.into(),
+                name: Some(special.into()),
+                value: RegistryValueData::Text(special.into()),
+                kind: RegistryValueKind::default(),
+                flags: vec![
+                    RegistryFlag::DeleteKey,
+                    RegistryFlag::DeleteValue,
+                    RegistryFlag::UninsDeleteKey,
+                ],
+                feature: None,
+            }],
+            &BTreeMap::new(),
+        )
+        .unwrap();
+
+        for fragment in [marker, checks, shortcuts, registry] {
+            let doc = format!("<root>\n{fragment}</root>\n");
+            let mut reader = quick_xml::Reader::from_str(&doc);
+            let mut count = 0;
+            loop {
+                match reader.read_event().unwrap() {
+                    Event::Eof => break,
+                    Event::Start(_) | Event::Empty(_) => count += 1,
+                    _ => {}
+                }
+            }
+            assert!(count > 0);
+        }
     }
 }
